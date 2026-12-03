@@ -14,6 +14,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useLiveOrg } from "@/hooks/use-live-org";
 import { usePendingAction } from "@/hooks/use-pending-action";
+import { signOutThisBrowser } from "@/lib/auth/sign-out";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
 
@@ -35,7 +36,7 @@ export function Sidebar() {
     await run(async () => {
       const supabase = createSupabaseBrowserClient();
       if (supabase) {
-        await supabase.auth.signOut();
+        await signOutThisBrowser(supabase);
       }
       toast.success("Signed out successfully.");
       router.push("/login");
