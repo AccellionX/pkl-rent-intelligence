@@ -23,7 +23,9 @@ export async function GET(request: Request, context: RouteContext) {
     const access = await requirePropertyAccess(supabase, user, propertyId);
     const organizationId = access.organizationId;
 
-    const unitTypeIdParam = new URL(request.url).searchParams.get("unitTypeId");
+    const url = new URL(request.url);
+    const unitTypeIdParam = url.searchParams.get("unitTypeId");
+    const reportRunIdParam = url.searchParams.get("reportRunId");
 
     const { data: property, error: propErr } = await supabase
       .from("properties")
@@ -40,9 +42,24 @@ export async function GET(request: Request, context: RouteContext) {
       .order("beds", { ascending: true });
     if (utErr) throw validationError("Failed to load unit types", utErr.message);
 
+    let reportUnitTypeId: string | null = null;
+    if (reportRunIdParam) {
+      const { data: reportRun } = await supabase
+        .from("report_runs")
+        .select("id, unit_type_id, property_id")
+        .eq("id", reportRunIdParam)
+        .maybeSingle();
+      if (reportRun && reportRun.property_id === propertyId) {
+        reportUnitTypeId = reportRun.unit_type_id ?? null;
+      }
+    }
+
+    // Prefer explicit unit type, then the active report's unit type, then first listed.
+    // Never default to "2 bed" — that caused first-report comps to be accepted on the
+    // wrong unit type while the weekly report targeted 1 bed (empty averages).
     const focusUnitTypeId =
       unitTypeIdParam ??
-      unitTypes?.find((u) => Number(u.beds) === 2)?.id ??
+      reportUnitTypeId ??
       unitTypes?.[0]?.id ??
       null;
 

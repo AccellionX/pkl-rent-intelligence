@@ -130,7 +130,11 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/properties/${propertyId}/comparables/review`)
+    const qs = new URLSearchParams();
+    if (unitTypeIdParam) qs.set("unitTypeId", unitTypeIdParam);
+    if (reportId) qs.set("reportRunId", reportId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    fetch(`/api/properties/${propertyId}/comparables/review${suffix}`)
       .then((r) => r.json().then((json) => ({ ok: r.ok, json })))
       .then((res) => {
         if (cancelled) return;
@@ -148,7 +152,7 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [propertyId, reloadKey]);
+  }, [propertyId, reloadKey, unitTypeIdParam, reportId]);
 
   function reload() {
     setLoading(true);

@@ -29,18 +29,20 @@ export function parseZillowNumber(raw: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export function parseZillowAsOfDate(title: string | null, sheetName: string): string | null {
-  const fromTitle = title?.match(
-    /as of\s+([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})/i,
-  );
-  if (fromTitle) {
-    const d = new Date(`${fromTitle[1]} ${fromTitle[2]}, ${fromTitle[3]} UTC`);
-    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-  }
-  const fromSheet = sheetName.match(/^([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})$/);
-  if (fromSheet) {
-    const d = new Date(`${fromSheet[1]} ${fromSheet[2]}, ${fromSheet[3]} UTC`);
-    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+/** Pull “As of Month DD, YYYY” (or a bare dated sheet tab) from any of the given strings. */
+export function parseZillowAsOfDate(...sources: Array<string | null | undefined>): string | null {
+  for (const source of sources) {
+    if (!source) continue;
+    const asOf = source.match(/as of\s+([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})/i);
+    if (asOf) {
+      const d = new Date(`${asOf[1]} ${asOf[2]}, ${asOf[3]} UTC`);
+      if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+    }
+    const bare = source.match(/^([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})$/);
+    if (bare) {
+      const d = new Date(`${bare[1]} ${bare[2]}, ${bare[3]} UTC`);
+      if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+    }
   }
   return null;
 }
@@ -135,13 +137,31 @@ export function parseZillowXlsxBuffer(opts: {
     }
 
     const title = cellStr(rows[0]?.[0]);
+    // Newer Rental Manager exports often use a single "Listing Performance" sheet.
+    // The "As of …" date may live in a title cell, the sheet tab, or (commonly) the
+    // download filename — e.g. "Zillow Listing Performance - As of December 01, 2026.xlsx".
+    const asOfResolved = parseZillowAsOfDate(title, sheetName, opts.filename);
+    const titleLooksLifetime = /to\s*date|all\s*time|lifetime/i.test(title ?? "");
+    const filenameLooksWeekly =
+      /listing\s*performance/i.test(opts.filename) && /as of/i.test(opts.filename);
     let resolvedWindow: WeeklyWindowType = "listing_to_date";
-    if (/last\s*7\s*days/i.test(title ?? "")) resolvedWindow = "last_7_days";
-    else if (sheetName === "Sheet1") resolvedWindow = "listing_to_date";
-    else if (/^[A-Za-z]+\s+\d{1,2},\s+\d{4}$/.test(sheetName)) resolvedWindow = "last_7_days";
+    if (/last\s*7\s*days/i.test(title ?? "") || /last\s*7\s*days/i.test(opts.filename)) {
+      resolvedWindow = "last_7_days";
+    } else if (/^[A-Za-z]+\s+\d{1,2},\s+\d{4}$/.test(sheetName)) {
+      resolvedWindow = "last_7_days";
+    } else if (
+      /listing\s*performance/i.test(sheetName) &&
+      asOfResolved &&
+      !titleLooksLifetime
+    ) {
+      resolvedWindow = "last_7_days";
+    } else if (filenameLooksWeekly && asOfResolved && !titleLooksLifetime) {
+      resolvedWindow = "last_7_days";
+    } else if (sheetName === "Sheet1") {
+      resolvedWindow = "listing_to_date";
+    }
 
-    const asOfDate =
-      resolvedWindow === "last_7_days" ? parseZillowAsOfDate(title, sheetName) : null;
+    const asOfDate = resolvedWindow === "last_7_days" ? asOfResolved : null;
     const weekEnd = asOfDate;
     const weekStart = asOfDate ? weekStartFromAsOf(asOfDate) : null;
 
