@@ -75,6 +75,19 @@ export function matchWeeklyPropertyName(
     }
   }
 
+  // Token overlap for marketed names like "Residences at Bold Point"
+  for (const c of candidates) {
+    const tokens = c
+      .split(" ")
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 4 && !/^(the|and|at|of|for)$/.test(t));
+    if (tokens.length < 2) continue;
+    const hits = tokens.filter((t) => raw.includes(t)).length;
+    if (hits >= 2 && hits / tokens.length >= 0.5) {
+      return { confidence: "strong", reason: "token_overlap_alias_or_name" };
+    }
+  }
+
   // Soft city+partial — not enough alone
   if (city && raw.includes(city) && state && raw.includes(state)) {
     return { confidence: "none", reason: "city_state_only_insufficient" };

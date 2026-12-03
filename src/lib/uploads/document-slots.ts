@@ -1,11 +1,13 @@
 import type { UploadableSourceType } from "@/lib/extraction/source-types";
 
-/** Weekly / property upload pack — one slot per staff-facing document kind. */
+/**
+ * Weekly upload pack — five staff-facing slots matching the client sample.
+ * MLS is one slot; dialect (RI vs CT) is chosen by dropdown or auto-detect.
+ */
 export type DocumentSlotId =
   | "rentometer"
   | "hellodata"
-  | "mls_ri"
-  | "mls_ct"
+  | "mls"
   | "zillow"
   | "apartments";
 
@@ -17,7 +19,7 @@ export type DocumentSlotDef = {
   sourceTypes: UploadableSourceType[];
   /** File input accept attribute. */
   accept: string;
-  /** Default when format cannot be inferred (non-Rentometer slots). */
+  /** Default when format cannot be inferred. */
   defaultSourceType: UploadableSourceType;
 };
 
@@ -25,39 +27,31 @@ export const DOCUMENT_SLOTS: DocumentSlotDef[] = [
   {
     id: "rentometer",
     label: "Rentometer",
-    description: "CSV, Excel, or PDF export",
+    description: "PDF export (CSV/Excel also accepted)",
     sourceTypes: ["rentometer_csv", "rentometer_xlsx", "rentometer_pdf"],
     accept: ".csv,.xlsx,.xls,.pdf",
-    defaultSourceType: "rentometer_csv",
+    defaultSourceType: "rentometer_pdf",
   },
   {
     id: "hellodata",
     label: "HelloData",
-    description: "Comparable market PDF",
+    description: "PDF export",
     sourceTypes: ["hellodata_pdf"],
     accept: ".pdf",
     defaultSourceType: "hellodata_pdf",
   },
   {
-    id: "mls_ri",
-    label: "RI State-Wide MLS",
-    description: "MLS listing PDF",
-    sourceTypes: ["mls_ri_pdf"],
+    id: "mls",
+    label: "MLS",
+    description: "PDF export — choose RI or CT dialect",
+    sourceTypes: ["mls_ri_pdf", "mls_ct_pdf"],
     accept: ".pdf",
     defaultSourceType: "mls_ri_pdf",
   },
   {
-    id: "mls_ct",
-    label: "CT connectMLS",
-    description: "MLS listing PDF",
-    sourceTypes: ["mls_ct_pdf"],
-    accept: ".pdf",
-    defaultSourceType: "mls_ct_pdf",
-  },
-  {
     id: "zillow",
-    label: "Zillow",
-    description: "Listing performance Excel",
+    label: "Zillow Rental Manager",
+    description: "Excel export",
     sourceTypes: ["zillow_xlsx"],
     accept: ".xlsx,.xls",
     defaultSourceType: "zillow_xlsx",
@@ -65,11 +59,19 @@ export const DOCUMENT_SLOTS: DocumentSlotDef[] = [
   {
     id: "apartments",
     label: "Apartments.com",
-    description: "Leads Excel",
+    description: "Excel export",
     sourceTypes: ["apartments_xlsx"],
     accept: ".xlsx,.xls",
     defaultSourceType: "apartments_xlsx",
   },
+];
+
+export const MLS_DIALECT_OPTIONS: Array<{
+  value: "mls_ri_pdf" | "mls_ct_pdf";
+  label: string;
+}> = [
+  { value: "mls_ri_pdf", label: "RI State-Wide MLS" },
+  { value: "mls_ct_pdf", label: "CT connectMLS" },
 ];
 
 export function getDocumentSlot(id: DocumentSlotId): DocumentSlotDef {
@@ -96,13 +98,17 @@ function extensionOf(filename: string): string | null {
 
 /**
  * Pick the concrete API source type for a slot from the chosen file.
- * Rentometer maps by extension; other slots use their single default.
+ * Rentometer maps by extension; MLS uses the selected dialect; others use default.
  */
 export function resolveSourceTypeForSlot(
   slotId: DocumentSlotId,
   filename: string,
+  opts?: { mlsDialect?: "mls_ri_pdf" | "mls_ct_pdf" },
 ): UploadableSourceType {
   const slot = getDocumentSlot(slotId);
+  if (slotId === "mls") {
+    return opts?.mlsDialect ?? slot.defaultSourceType;
+  }
   if (slotId !== "rentometer") return slot.defaultSourceType;
 
   const ext = extensionOf(filename);

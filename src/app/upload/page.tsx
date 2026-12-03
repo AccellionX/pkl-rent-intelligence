@@ -52,13 +52,16 @@ import {
   primaryReviewSurface,
   summarizePendingBySurface,
 } from "@/lib/uploads/review-routing";
+import { classifyUploadFile } from "@/lib/uploads/classify-upload";
 import {
   DOCUMENT_SLOTS,
   getDocumentSlot,
+  MLS_DIALECT_OPTIONS,
   resolveSourceTypeForSlot,
   summarizeSlotUploads,
   type DocumentSlotId,
 } from "@/lib/uploads/document-slots";
+import type { UploadableSourceType } from "@/lib/extraction/source-types";
 import { createId, sleep } from "@/lib/utils";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -90,6 +93,10 @@ function UploadContent() {
   // Customer-facing upload is always live; ModeGate blocks unconfigured/demo.
   const appMode = "live" as const;
   const [selectedSlotId, setSelectedSlotId] = useState<DocumentSlotId | null>(null);
+  const [mlsDialect, setMlsDialect] = useState<"mls_ri_pdf" | "mls_ct_pdf">("mls_ri_pdf");
+  const [batchProgress, setBatchProgress] = useState<
+    Array<{ name: string; status: "pending" | "uploading" | "done" | "failed"; detail?: string }>
+  >([]);
   const [organizationId, setOrganizationId] = useState("");
   // Never default to the first org property — require URL or explicit selection.
   const [propertyId, setPropertyId] = useState(urlBuildingId);
@@ -354,19 +361,33 @@ function UploadContent() {
     }
   }
 
-  async function handleLiveFile(file: File) {
+  async function handleLiveFile(
+    file: File,
+    opts?: {
+      slotId?: DocumentSlotId;
+      sourceType?: UploadableSourceType;
+      silentToast?: boolean;
+    },
+  ): Promise<boolean> {
     if (!organizationId || !propertyId) {
       toast.error("Select a property before uploading");
-      return;
+      return false;
     }
-    if (!selectedSlotId) {
+    const slotId = opts?.slotId ?? selectedSlotId;
+    if (!slotId) {
       toast.error("Choose which document type you are uploading");
-      return;
+      return false;
     }
-    if (processing) return;
 
-    const sourceType = resolveSourceTypeForSlot(selectedSlotId, file.name);
-    const slotLabel = getDocumentSlot(selectedSlotId).label;
+    const sourceType =
+      opts?.sourceType ??
+      resolveSourceTypeForSlot(slotId, file.name, { mlsDialect });
+    const slotLabel = getDocumentSlot(slotId).label;
+
+    setSelectedSlotId(slotId);
+    if (sourceType === "mls_ri_pdf" || sourceType === "mls_ct_pdf") {
+      setMlsDialect(sourceType);
+    }
 
     setProcessing(true);
     setProgress(15);
@@ -404,9 +425,19 @@ function UploadContent() {
       setReviewNowOpen(false);
       refreshDocumentCenter(propertyId.trim());
 
+      const parseWarnings = (json.data.parseSummary?.warnings ??
+        json.data.warnings ??
+        []) as Array<{ code?: string; message?: string }>;
+      const zillowUnmatched = parseWarnings.some(
+        (w) =>
+          w.code === "zillow_property_unmatched" ||
+          w.code === "zillow_no_weekly_sheet" ||
+          w.code === "zillow_ambiguous_property",
+      );
+
       const isHello = sourceType === "hellodata_pdf";
-      const isMls =
-        sourceType === "mls_ri_pdf" || sourceType === "mls_ct_pdf";
+      const isMls = sourceType === "mls_ri_pdf" || sourceType === "mls_ct_pdf";
+      const isZillow = sourceType === "zillow_xlsx";
       const candidateRows = (json.data.extractions as LiveExtraction[])
         .filter((e) =>
           isHello
@@ -462,40 +493,140 @@ function UploadContent() {
         }
       }
 
-      toast.success(`${slotLabel} uploaded`, {
-        description:
-          "Saved for review later. Choose the next document type, or continue when ready.",
-      });
+      if (!opts?.silentToast) {
+        if (isZillow && zillowUnmatched) {
+          toast.message(`${slotLabel} uploaded — property match needs attention`, {
+            description:
+              "The file was saved, but weekly Zillow figures may be missing until the property name matches this building (or its marketing name).",
+          });
+        } else {
+          toast.success(`${slotLabel} uploaded`, {
+            description:
+              "Saved for review later. Drop the next export, or continue when ready.",
+          });
+        }
+      }
 
-      // Advance to the next missing slot so staff can keep going without re-picking.
-      const slotStatuses = summarizeSlotUploads({
-        documents: documentCenter,
-        reportRunId,
-      });
-      const nextMissing = DOCUMENT_SLOTS.find((slot) => {
-        if (slot.id === selectedSlotId) return false;
-        const status = slotStatuses.find((s) => s.slotId === slot.id);
-        return !status?.uploaded;
-      });
-      if (nextMissing) setSelectedSlotId(nextMissing.id);
+      return true;
     } catch (err) {
       console.error(err);
       setLiveStatus("failed");
-      toast.error(toUserFacingError(err, "Upload failed"), {
-        description: "The failed file is kept for audit. Fix the export and upload again to retry.",
-      });
+      if (!opts?.silentToast) {
+        toast.error(toUserFacingError(err, "Upload failed"), {
+          description:
+            "The failed file is kept for audit. Fix the export and upload again to retry.",
+        });
+      }
+      return false;
     } finally {
       setProcessing(false);
       setTimeout(() => setProgress(0), 600);
     }
   }
 
-  async function handleFile(file: File) {
-    if (appMode === "live") {
-      await handleLiveFile(file);
+  async function handleFiles(fileList: FileList | File[]) {
+    const files = Array.from(fileList).filter(Boolean);
+    if (files.length === 0) return;
+
+    if (appMode !== "live") {
+      await handleDemoFile(files[0]!);
       return;
     }
-    await handleDemoFile(file);
+
+    if (!organizationId || !propertyId) {
+      toast.error("Select a property before uploading");
+      return;
+    }
+
+    // Single file with an explicit slot selected → use that slot (manual override).
+    if (files.length === 1 && selectedSlotId) {
+      await handleLiveFile(files[0]!, { slotId: selectedSlotId });
+      return;
+    }
+
+    if (processing) return;
+
+    setBatchProgress(
+      files.map((f) => ({ name: f.name, status: "pending" as const })),
+    );
+
+    let okCount = 0;
+    let failCount = 0;
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i]!;
+      setBatchProgress((prev) =>
+        prev.map((item, idx) => (idx === i ? { ...item, status: "uploading" } : item)),
+      );
+
+      const classified = await classifyUploadFile(file);
+      if (!classified) {
+        failCount += 1;
+        setBatchProgress((prev) =>
+          prev.map((item, idx) =>
+            idx === i
+              ? {
+                  ...item,
+                  status: "failed",
+                  detail: "Could not tell which source this file belongs to",
+                }
+              : item,
+          ),
+        );
+        continue;
+      }
+
+      const ok = await handleLiveFile(file, {
+        slotId: classified.slotId,
+        sourceType: classified.sourceType,
+        silentToast: true,
+      });
+      if (ok) {
+        okCount += 1;
+        setBatchProgress((prev) =>
+          prev.map((item, idx) =>
+            idx === i
+              ? {
+                  ...item,
+                  status: "done",
+                  detail: getDocumentSlot(classified.slotId).label,
+                }
+              : item,
+          ),
+        );
+      } else {
+        failCount += 1;
+        setBatchProgress((prev) =>
+          prev.map((item, idx) =>
+            idx === i
+              ? {
+                  ...item,
+                  status: "failed",
+                  detail: getDocumentSlot(classified.slotId).label,
+                }
+              : item,
+          ),
+        );
+      }
+    }
+
+    refreshDocumentCenter(propertyId.trim());
+    if (failCount === 0) {
+      toast.success(
+        okCount === 1
+          ? "File uploaded and sorted"
+          : `${okCount} files uploaded and sorted to their sources`,
+      );
+    } else if (okCount === 0) {
+      toast.error("Could not upload the selected files. Check the file types and try again.");
+    } else {
+      toast.message(`${okCount} uploaded · ${failCount} need attention`, {
+        description: "Review the checklist rows marked failed, then retry those files.",
+      });
+    }
+  }
+
+  async function handleFile(file: File) {
+    await handleFiles([file]);
   }
 
   async function submitReview(
@@ -601,10 +732,6 @@ function UploadContent() {
     [documentCenter, reportRunId],
   );
   const uploadedSlotCount = slotStatuses.filter((s) => s.uploaded).length;
-  const selectedSlot = selectedSlotId ? getDocumentSlot(selectedSlotId) : null;
-  const selectedSlotStatus = selectedSlotId
-    ? slotStatuses.find((s) => s.slotId === selectedSlotId) ?? null
-    : null;
 
   useEffect(() => {
     if (selectedSlotId || !propertyId) return;
@@ -687,10 +814,10 @@ function UploadContent() {
               documentCenter.some((d) => d.remainingReviewCount > 0)
                 ? "Uploads are saved. Review comparables next — you can finish accepting listings there."
                 : uploadedSlotCount >= DOCUMENT_SLOTS.length
-                  ? "All six document types are uploaded. Continue when you are ready."
+                  ? "All five document types are uploaded. Continue when you are ready."
                   : uploadedSlotCount > 0 || liveDocumentId
                     ? `${uploadedSlotCount} of ${DOCUMENT_SLOTS.length} document types uploaded. You can continue or finish the checklist.`
-                    : "Choose each document type below and upload the matching file, then continue."
+                    : "Drop this week’s five exports (or upload each source below), then continue."
             }
           />
         ) : null}
@@ -899,98 +1026,73 @@ function UploadContent() {
               )}
 
               {appMode === "live" ? (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-end justify-between gap-2">
-                    <div>
-                      <div className="text-sm font-medium text-navy">Document checklist</div>
-                      <p className="text-xs text-ink-muted">
-                        Select a type, then upload that file. Uploaded types stay checked so you can
-                        see what is still missing.
-                      </p>
-                    </div>
-                    <Badge variant={uploadedSlotCount === DOCUMENT_SLOTS.length ? "success" : "outline"}>
-                      {uploadedSlotCount} of {DOCUMENT_SLOTS.length} uploaded
-                    </Badge>
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {DOCUMENT_SLOTS.map((slot) => {
-                      const status = slotStatuses.find((s) => s.slotId === slot.id);
-                      const selected = selectedSlotId === slot.id;
-                      const uploaded = Boolean(status?.uploaded);
-                      const failed = Boolean(status?.failed);
-                      return (
-                        <button
-                          key={slot.id}
-                          type="button"
-                          disabled={processing}
-                          onClick={() => setSelectedSlotId(slot.id)}
-                          className={`flex items-start gap-3 rounded-lg border px-3 py-3 text-left transition-colors ${
-                            selected
-                              ? "border-gold bg-gold/10"
-                              : uploaded
-                                ? "border-emerald-200 bg-emerald-50/60 hover:border-emerald-300"
-                                : failed
-                                  ? "border-rose-200 bg-rose-50/50 hover:border-rose-300"
-                                  : "border-border bg-white hover:border-gold/40"
-                          } disabled:cursor-not-allowed disabled:opacity-60`}
-                        >
-                          <span
-                            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                              uploaded
-                                ? "bg-emerald-600 text-white"
-                                : failed
-                                  ? "bg-rose-600 text-white"
-                                  : selected
-                                    ? "border-2 border-gold bg-white"
-                                    : "border border-border bg-surface-muted/40"
-                            }`}
-                            aria-hidden
-                          >
-                            {uploaded ? (
-                              <Check className="h-3 w-3" />
-                            ) : failed ? (
-                              <AlertCircle className="h-3 w-3" />
-                            ) : null}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-medium text-navy">{slot.label}</span>
-                            <span className="mt-0.5 block text-xs text-ink-muted">
-                              {uploaded && status?.document
-                                ? status.document.originalFilename
-                                : failed && status?.document
-                                  ? `Upload failed · ${status.document.originalFilename}`
-                                  : slot.description}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
-
-              {appMode === "live" && !selectedSlot ? (
-                <div className="rounded-xl border border-dashed border-border bg-surface/40 px-6 py-10 text-center">
-                  <UploadCloud className="mx-auto mb-3 h-8 w-8 text-ink-subtle" />
-                  <div className="font-medium text-navy">Select a document type above</div>
-                  <p className="mt-1 text-sm text-ink-muted">
-                    The upload button appears after you choose which file you are adding.
-                  </p>
-                </div>
-              ) : (
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
-                    if (selectedSlot || appMode !== "live") setDragging(true);
+                    setDragging(true);
                   }}
                   onDragLeave={() => setDragging(false)}
                   onDrop={(e) => {
                     e.preventDefault();
                     setDragging(false);
-                    if (appMode === "live" && !selectedSlot) {
-                      toast.error("Choose which document type you are uploading");
-                      return;
+                    if (e.dataTransfer.files?.length) {
+                      // Bulk drop clears slot lock so files can auto-sort.
+                      setSelectedSlotId(null);
+                      void handleFiles(e.dataTransfer.files);
                     }
+                  }}
+                  className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors ${
+                    dragging
+                      ? "border-gold bg-gold/10"
+                      : "border-border bg-surface/60 hover:border-gold/40"
+                  }`}
+                >
+                  <UploadCloud className="mb-3 h-8 w-8 text-navy" />
+                  <div className="font-medium text-navy">Upload this week’s exports</div>
+                  <p className="mt-1 max-w-md text-sm text-ink-muted">
+                    Drop all five at once. Each file is sorted to its source automatically. Or pick
+                    one row below to replace a single source.
+                  </p>
+                  <div className="mt-4">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".pdf,.xlsx,.xls,.csv"
+                      multiple
+                      className="hidden"
+                      disabled={processing || !propertyId}
+                      onChange={(e) => {
+                        if (e.target.files?.length) {
+                          if ((e.target.files.length ?? 0) > 1) setSelectedSlotId(null);
+                          void handleFiles(e.target.files);
+                        }
+                        e.target.value = "";
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="gold"
+                      pending={processing}
+                      disabled={!propertyId}
+                      onClick={() => {
+                        setSelectedSlotId(null);
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      Choose files
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragging(false);
                     const file = e.dataTransfer.files?.[0];
                     if (file) void handleFile(file);
                   }}
@@ -1001,65 +1103,160 @@ function UploadContent() {
                   }`}
                 >
                   <UploadCloud className="mb-3 h-8 w-8 text-navy" />
-                  <div className="font-medium text-navy">
-                    {selectedSlot
-                      ? selectedSlotStatus?.uploaded
-                        ? `Replace ${selectedSlot.label}`
-                        : `Upload ${selectedSlot.label}`
-                      : "Drop a file here"}
-                  </div>
-                  <p className="mt-1 max-w-sm text-sm text-ink-muted">
-                    {selectedSlot
-                      ? `${selectedSlot.description}. Only this document type will be saved.`
-                      : "PDF · XLSX · CSV. Files are stored privately for your organization."}
-                  </p>
-                  {selectedSlotStatus?.uploaded && selectedSlotStatus.document ? (
-                    <p className="mt-2 text-xs text-emerald-800">
-                      Current file: {selectedSlotStatus.document.originalFilename}
-                    </p>
-                  ) : null}
-                  <div className="mt-4">
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept={selectedSlot?.accept ?? ".pdf,.xlsx,.xls,.csv"}
-                      className="hidden"
-                      disabled={processing || (appMode === "live" && !selectedSlot)}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) void handleFile(file);
-                        e.target.value = "";
-                      }}
-                    />
-                    <Button
-                      type="button"
-                      variant="gold"
-                      pending={processing}
-                      disabled={appMode === "live" && !selectedSlot}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      {selectedSlot
-                        ? selectedSlotStatus?.uploaded
-                          ? `Replace ${selectedSlot.label}`
-                          : `Upload ${selectedSlot.label}`
-                        : "Browse files"}
-                    </Button>
-                  </div>
+                  <div className="font-medium text-navy">Drop a file here</div>
                 </div>
               )}
 
-              {processing && (
+              {appMode === "live" ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-end justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-medium text-navy">Source checklist</div>
+                      <p className="text-xs text-ink-muted">
+                        Checked rows are already uploaded for this property
+                        {reportRunId ? " / report" : ""}.
+                      </p>
+                    </div>
+                    <Badge
+                      variant={
+                        uploadedSlotCount === DOCUMENT_SLOTS.length ? "success" : "outline"
+                      }
+                    >
+                      {uploadedSlotCount} of {DOCUMENT_SLOTS.length} uploaded
+                    </Badge>
+                  </div>
+                  <div className="space-y-2">
+                    {DOCUMENT_SLOTS.map((slot) => {
+                      const status = slotStatuses.find((s) => s.slotId === slot.id);
+                      const selected = selectedSlotId === slot.id;
+                      const uploaded = Boolean(status?.uploaded);
+                      const failed = Boolean(status?.failed);
+                      return (
+                        <div
+                          key={slot.id}
+                          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3 ${
+                            selected
+                              ? "border-gold bg-gold/10"
+                              : uploaded
+                                ? "border-emerald-200 bg-emerald-50/50"
+                                : failed
+                                  ? "border-rose-200 bg-rose-50/40"
+                                  : "border-border bg-white"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={processing}
+                            onClick={() => setSelectedSlotId(slot.id)}
+                            className="flex min-w-0 flex-1 items-start gap-3 text-left disabled:opacity-60"
+                          >
+                            <span
+                              className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                                uploaded
+                                  ? "bg-emerald-600 text-white"
+                                  : failed
+                                    ? "bg-rose-600 text-white"
+                                    : "border border-border bg-surface-muted/40"
+                              }`}
+                              aria-hidden
+                            >
+                              {uploaded ? (
+                                <Check className="h-3 w-3" />
+                              ) : failed ? (
+                                <AlertCircle className="h-3 w-3" />
+                              ) : null}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block text-sm font-medium text-navy">
+                                {slot.label}
+                              </span>
+                              <span className="mt-0.5 block text-xs text-ink-muted">
+                                {uploaded && status?.document
+                                  ? status.document.originalFilename
+                                  : failed && status?.document
+                                    ? `Upload failed · ${status.document.originalFilename}`
+                                    : slot.description}
+                              </span>
+                            </span>
+                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {slot.id === "mls" ? (
+                              <select
+                                className="h-8 rounded-md border border-border bg-white px-2 text-xs"
+                                value={mlsDialect}
+                                disabled={processing}
+                                onChange={(e) =>
+                                  setMlsDialect(e.target.value as "mls_ri_pdf" | "mls_ct_pdf")
+                                }
+                                aria-label="MLS dialect"
+                              >
+                                {MLS_DIALECT_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : null}
+                            <span className="text-xs text-ink-muted">
+                              {uploaded ? "Uploaded" : failed ? "Needs new file" : "Waiting for file"}
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              pending={processing && selectedSlotId === slot.id}
+                              disabled={processing || !propertyId}
+                              onClick={() => {
+                                setSelectedSlotId(slot.id);
+                                queueMicrotask(() => fileInputRef.current?.click());
+                              }}
+                            >
+                              {uploaded || failed ? "Replace" : "Upload"}
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {(processing || batchProgress.length > 0) && (
                 <div className="space-y-2 rounded-lg border border-border p-4">
                   <div className="flex items-center gap-2 text-sm font-medium text-navy">
                     <Sparkles className="h-4 w-4 text-gold" />
-                    {progress < 90 ? "Extracting structured fields…" : "Finalizing…"}
+                    {batchProgress.length > 1
+                      ? "Sorting and uploading exports…"
+                      : progress < 90
+                        ? "Extracting structured fields…"
+                        : "Finalizing…"}
                   </div>
-                  <Progress value={progress} />
-                  {appMode === "live" && (
+                  {batchProgress.length <= 1 ? <Progress value={progress} /> : null}
+                  {batchProgress.length > 0 ? (
+                    <ul className="space-y-1 text-xs text-ink-muted" aria-live="polite">
+                      {batchProgress.map((item, idx) => (
+                        <li key={`${item.name}-${idx}`} className="flex flex-wrap gap-x-2">
+                          <span className="font-medium text-ink">{item.name}</span>
+                          <span>
+                            {item.status === "pending"
+                              ? "Waiting…"
+                              : item.status === "uploading"
+                                ? "Uploading…"
+                                : item.status === "done"
+                                  ? `Sorted · ${item.detail ?? "Done"}`
+                                  : item.detail ?? "Failed"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : appMode === "live" ? (
                     <div className="text-xs text-ink-muted">
-                      Status: {mapParseStatusToUi(liveStatus, liveStatus as "uploading" | "processing" | undefined)}
+                      Status:{" "}
+                      {mapParseStatusToUi(
+                        liveStatus,
+                        liveStatus as "uploading" | "processing" | undefined,
+                      )}
                     </div>
-                  )}
+                  ) : null}
                 </div>
               )}
 

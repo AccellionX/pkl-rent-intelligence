@@ -7,13 +7,12 @@ import {
 } from "@/lib/uploads/document-slots";
 
 describe("document slots", () => {
-  it("defines six weekly document slots", () => {
-    expect(DOCUMENT_SLOTS).toHaveLength(6);
+  it("defines five weekly document slots matching the client pack", () => {
+    expect(DOCUMENT_SLOTS).toHaveLength(5);
     expect(DOCUMENT_SLOTS.map((s) => s.id)).toEqual([
       "rentometer",
       "hellodata",
-      "mls_ri",
-      "mls_ct",
+      "mls",
       "zillow",
       "apartments",
     ]);
@@ -28,10 +27,15 @@ describe("document slots", () => {
   it("keeps fixed source types for non-Rentometer slots", () => {
     expect(resolveSourceTypeForSlot("hellodata", "market.pdf")).toBe("hellodata_pdf");
     expect(resolveSourceTypeForSlot("zillow", "leads.xlsx")).toBe("zillow_xlsx");
+    expect(resolveSourceTypeForSlot("mls", "cma.pdf", { mlsDialect: "mls_ct_pdf" })).toBe(
+      "mls_ct_pdf",
+    );
+    expect(resolveSourceTypeForSlot("mls", "cma.pdf")).toBe("mls_ri_pdf");
   });
 
   it("maps source types back to slot ids", () => {
-    expect(slotIdForSourceType("mls_ri_pdf")).toBe("mls_ri");
+    expect(slotIdForSourceType("mls_ri_pdf")).toBe("mls");
+    expect(slotIdForSourceType("mls_ct_pdf")).toBe("mls");
     expect(slotIdForSourceType("rentometer_xlsx")).toBe("rentometer");
     expect(slotIdForSourceType("unknown")).toBeNull();
   });
@@ -64,6 +68,14 @@ describe("document slots", () => {
           reportRunId: "report-1",
           uploadedAt: "2026-01-03T00:00:00.000Z",
         },
+        {
+          id: "d4",
+          originalFilename: "ct-mls.pdf",
+          sourceType: "mls_ct_pdf",
+          parseStatus: "needs_review",
+          reportRunId: "report-1",
+          uploadedAt: "2026-01-04T00:00:00.000Z",
+        },
       ],
     });
 
@@ -74,6 +86,8 @@ describe("document slots", () => {
     expect(byId.hellodata?.document?.id).toBe("d2");
     expect(byId.zillow?.uploaded).toBe(false);
     expect(byId.zillow?.failed).toBe(true);
+    expect(byId.mls?.uploaded).toBe(true);
+    expect(byId.mls?.document?.id).toBe("d4");
     expect(byId.apartments?.uploaded).toBe(false);
   });
 

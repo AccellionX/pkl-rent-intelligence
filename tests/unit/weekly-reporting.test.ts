@@ -82,6 +82,9 @@ describe("property aliases", () => {
     expect(matchWeeklyPropertyName("The Residences at Bold Point", prop).confidence).toMatch(
       /exact|strong/,
     );
+    expect(
+      matchWeeklyPropertyName("Residences Bold Point - East Providence", prop).confidence,
+    ).toMatch(/exact|strong/);
     expect(matchWeeklyPropertyName("855 Providence St.", prop).confidence).toBe("none");
   });
 });

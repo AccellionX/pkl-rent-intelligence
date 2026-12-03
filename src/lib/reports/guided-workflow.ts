@@ -17,7 +17,7 @@ export const REPORT_STEPS = [
     id: "comparables",
     number: 2,
     title: "Confirm comparable data",
-    shortTitle: "Comparables",
+    shortTitle: "Comp data",
     description:
       "Review extracted candidates, correct values, accept or exclude, and choose match tiers.",
     primaryAction: "Continue to subject photos",
@@ -44,34 +44,34 @@ export const REPORT_STEPS = [
     id: "conflicts",
     number: 5,
     title: "Resolve rent conflicts",
-    shortTitle: "Conflicts",
+    shortTitle: "Rent conflicts",
     description:
       "Compare overlapping source rents and verify differences greater than $25.",
-    primaryAction: "Continue to weekly performance",
+    primaryAction: "Continue to lead summary",
   },
   {
     id: "weekly",
     number: 6,
     title: "Review weekly performance",
-    shortTitle: "Weekly",
+    shortTitle: "Lead summary",
     description:
       "Confirm this period’s Zillow and Apartments.com figures and add agent notes.",
-    primaryAction: "Continue to pricing",
+    primaryAction: "Continue to recommendation",
   },
   {
     id: "pricing",
     number: 7,
     title: "Set pricing recommendation",
-    shortTitle: "Pricing",
+    shortTitle: "Recommendation",
     description:
       "Review market statistics, set the recommended rent range, and prepare the narrative.",
-    primaryAction: "Continue to preview",
+    primaryAction: "Continue to final review",
   },
   {
     id: "preview",
     number: 8,
     title: "Preview and approve",
-    shortTitle: "Preview",
+    shortTitle: "Final review",
     description:
       "Check the full branded report, resolve remaining items, and approve when ready.",
     primaryAction: "Continue to download",
