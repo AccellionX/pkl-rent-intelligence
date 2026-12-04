@@ -2,7 +2,9 @@ import type { MlsDialect, MlsParseResult } from "./mls-types";
 import { MLS_RI_PARSER_VERSION } from "./mls-types";
 import { parseCtMlsPdfBuffer } from "./mls-ct-pdf";
 import { parseRiMlsPdfBuffer } from "./mls-ri-pdf";
+import { recoverPdfTextWithClaude } from "./pdf-claude-ocr";
 import { assessExtractedPdfText } from "./pdf-text-quality";
+import type { ExtractionWarning } from "./types";
 import { extractText, getDocumentProxy } from "unpdf";
 
 export function detectMlsDialectFromText(text: string): MlsDialect {
@@ -32,48 +34,15 @@ export async function detectMlsDialectFromPdf(
   return detectMlsDialectFromText(joined);
 }
 
-export async function parseMlsPdfBuffer(opts: {
-  filename: string;
-  bytes: Uint8Array;
-  dialectHint?: "mls_ri_pdf" | "mls_ct_pdf" | null;
-}): Promise<MlsParseResult> {
-  const pdf = await getDocumentProxy(opts.bytes.slice());
-  const { text } = await extractText(pdf, { mergePages: true });
-  const joined = Array.isArray(text) ? text.join("\n") : String(text ?? "");
-  const quality = assessExtractedPdfText(joined);
-  if (!quality.usable) {
-    let dialect: MlsDialect = "unknown";
-    if (opts.dialectHint === "mls_ri_pdf") dialect = "ri_statewide";
-    else if (opts.dialectHint === "mls_ct_pdf") dialect = "ct_connectmls";
-    return {
-      dialect,
-      parserVersion: MLS_RI_PARSER_VERSION,
-      pageCount: pdf.numPages ?? 0,
-      summary: {
-        dialect,
-        reportDate: null,
-        preparedBy: null,
-        activeCount: null,
-        averageListRent: null,
-        notes: [],
-      },
-      listings: [],
-      warnings: [
-        {
-          code: "image_only_pdf",
-          message:
-            "This MLS PDF looks like a scanned or image-only export with almost no readable text. Re-export a text-based MLS CMA PDF and upload again.",
-        },
-      ],
-      dedupedMlsNumbers: [],
-    };
-  }
-
-  let dialect: MlsDialect = "unknown";
-  if (opts.dialectHint === "mls_ri_pdf") dialect = "ri_statewide";
-  else if (opts.dialectHint === "mls_ct_pdf") dialect = "ct_connectmls";
-  else dialect = detectMlsDialectFromText(joined);
-
+async function parseWithDialect(
+  opts: {
+    filename: string;
+    bytes: Uint8Array;
+    dialectHint?: "mls_ri_pdf" | "mls_ct_pdf" | null;
+    preextractedText?: string | null;
+  },
+  dialect: MlsDialect,
+): Promise<MlsParseResult> {
   if (dialect === "ct_connectmls") {
     return parseCtMlsPdfBuffer(opts);
   }
@@ -100,10 +69,93 @@ export async function parseMlsPdfBuffer(opts: {
     ...ri,
     warnings: [
       ...ri.warnings,
-      {
-        code: "dialect_uncertain",
-        message: "MLS dialect was uncertain; used RI State-Wide MLS parser heuristic",
-      },
+      ...(ri.listings.length === 0
+        ? []
+        : [
+            {
+              code: "dialect_uncertain" as const,
+              message: "MLS dialect was uncertain; used RI State-Wide MLS parser heuristic",
+            },
+          ]),
     ],
   };
 }
+
+export async function parseMlsPdfBuffer(opts: {
+  filename: string;
+  bytes: Uint8Array;
+  dialectHint?: "mls_ri_pdf" | "mls_ct_pdf" | null;
+}): Promise<MlsParseResult> {
+  const pdf = await getDocumentProxy(opts.bytes.slice());
+  const { text } = await extractText(pdf, { mergePages: true });
+  let joined = Array.isArray(text) ? text.join("\n") : String(text ?? "");
+  const quality = assessExtractedPdfText(joined);
+  const recoveryWarnings: ExtractionWarning[] = [];
+  let preextractedText: string | null = null;
+
+  if (!quality.usable) {
+    const recovered = await recoverPdfTextWithClaude({
+      bytes: opts.bytes,
+      filename: opts.filename,
+      kind: "mls",
+    });
+    if (recovered.ok) {
+      joined = recovered.text;
+      preextractedText = recovered.text;
+      recoveryWarnings.push({
+        code: "ai_text_recovery",
+        message: "Recovered readable text from an image-based MLS PDF automatically.",
+      });
+    } else {
+      let dialect: MlsDialect = "unknown";
+      if (opts.dialectHint === "mls_ri_pdf") dialect = "ri_statewide";
+      else if (opts.dialectHint === "mls_ct_pdf") dialect = "ct_connectmls";
+      return {
+        dialect,
+        parserVersion: MLS_RI_PARSER_VERSION,
+        pageCount: pdf.numPages ?? 0,
+        summary: {
+          dialect,
+          reportDate: null,
+          preparedBy: null,
+          activeCount: null,
+          averageListRent: null,
+          notes: [],
+        },
+        listings: [],
+        warnings: [
+          {
+            code: "ai_text_recovery_failed",
+            message:
+              recovered.code === "missing_api_key"
+                ? "Could not read this MLS PDF automatically right now. Please try again shortly."
+                : "Could not read this MLS PDF automatically. Please try uploading again.",
+          },
+        ],
+        dedupedMlsNumbers: [],
+      };
+    }
+  }
+
+  let dialect: MlsDialect = "unknown";
+  if (opts.dialectHint === "mls_ri_pdf") dialect = "ri_statewide";
+  else if (opts.dialectHint === "mls_ct_pdf") dialect = "ct_connectmls";
+  else dialect = detectMlsDialectFromText(joined);
+
+  const parsed = await parseWithDialect(
+    {
+      filename: opts.filename,
+      bytes: opts.bytes,
+      dialectHint: opts.dialectHint,
+      preextractedText,
+    },
+    dialect,
+  );
+
+  return {
+    ...parsed,
+    warnings: [...recoveryWarnings, ...parsed.warnings],
+  };
+}
+
+export default parseMlsPdfBuffer;

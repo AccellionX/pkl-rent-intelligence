@@ -310,10 +310,24 @@ function mergePreferDetail(a: MlsListing, b: MlsListing): MlsListing {
 export async function parseCtMlsPdfBuffer(opts: {
   filename: string;
   bytes: Uint8Array;
+  /** When set (e.g. Claude OCR recovery), skip unpdf text extraction. */
+  preextractedText?: string | null;
 }): Promise<MlsParseResult> {
-  const pdf = await getDocumentProxy(opts.bytes.slice());
-  const { totalPages, text } = await extractText(pdf, { mergePages: false });
-  const pages = Array.isArray(text) ? text : [String(text)];
+  let pages: string[];
+  let totalPages: number;
+  if (opts.preextractedText && opts.preextractedText.trim()) {
+    const split = opts.preextractedText
+      .split(/\f|\n(?=CMA Summary Report|Listing ID:|Currently for Sale|Page\s+\d+)/i)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    pages = split.length > 0 ? split : [opts.preextractedText];
+    totalPages = pages.length;
+  } else {
+    const pdf = await getDocumentProxy(opts.bytes.slice());
+    const extracted = await extractText(pdf, { mergePages: false });
+    totalPages = extracted.totalPages;
+    pages = Array.isArray(extracted.text) ? extracted.text : [String(extracted.text)];
+  }
   const warnings: ExtractionWarning[] = [];
   const byMls = new Map<string, MlsListing>();
   const dedupedMlsNumbers: string[] = [];

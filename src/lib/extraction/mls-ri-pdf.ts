@@ -55,6 +55,115 @@ function splitBathsAndSqft(
 }
 
 /**
+ * Claude OCR / explicit pipe rows:
+ *   MLS# 1429098 | 11/24/2026 | 1050 South Broadway Street | Apartment | 750 | 1 |  | $1800 | 9
+ *   | 1429098 | 11/24/2026 | 1050 South Broadway Street | Apartment | 750 | 1 | | $1,800 | 9 |
+ */
+export function parseRiOcrSummaryListingLine(
+  line: string,
+  page: number,
+): MlsListing | null {
+  const raw = line.replace(/\s+/g, " ").trim();
+  if (!raw || /^[\s|:-]+$/.test(raw) || /MLS#\s*\|\s*Stat/i.test(raw)) return null;
+
+  const pipe = raw
+    .replace(/^\|\s*/, "")
+    .replace(/\s*\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
+
+  let mlsNumber: string | null = null;
+  let listDate: string | null = null;
+  let address: string | null = null;
+  let propertyType: string | null = null;
+  let sqft: number | null = null;
+  let beds: number | null = null;
+  let bathsRaw: string | null = null;
+  let listRent: number | null = null;
+  let daysOnMarket: number | null = null;
+
+  if (pipe.length >= 8) {
+    const mlsCell = pipe[0]!.replace(/^MLS#\s*/i, "").trim();
+    if (!/^\d{6,8}$/.test(mlsCell)) return null;
+    mlsNumber = mlsCell;
+    listDate = /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(pipe[1] ?? "") ? pipe[1]! : null;
+    address = pipe[2] || null;
+    propertyType = pipe[3] || null;
+    sqft = parseNumber(pipe[4] || null);
+    beds = parseNumber(pipe[5] || null);
+    bathsRaw = pipe[6] && /\d/.test(pipe[6]) ? pipe[6] : null;
+    listRent = parseCurrency(pipe[7] || null);
+    daysOnMarket = parseNumber(pipe[8] || null);
+  } else {
+    const m = raw.match(
+      /^MLS#\s*(\d{6,8})\s*\|\s*(\d{1,2}\/\d{1,2}\/\d{4})\s*\|\s*([^|]+)\s*\|\s*([^|]+)\s*\|\s*([0-9,]*)\s*\|\s*([0-9.]*)\s*\|\s*([^|]*)\s*\|\s*\$?\s*([0-9,]+)\s*\|\s*([0-9]*)\s*$/i,
+    );
+    if (!m) return null;
+    mlsNumber = m[1]!;
+    listDate = m[2]!;
+    address = m[3]!.trim();
+    propertyType = m[4]!.trim();
+    sqft = parseNumber(m[5] || null);
+    beds = parseNumber(m[6] || null);
+    bathsRaw = m[7] && /\d/.test(m[7]) ? m[7].trim() : null;
+    listRent = parseCurrency(m[8]);
+    daysOnMarket = parseNumber(m[9] || null);
+  }
+
+  if (!mlsNumber || !address) return null;
+  const { line1, unit } = splitUnit(address);
+  const baths = parseBathsFraction(bathsRaw);
+  const flags: ExtractionWarning[] = [];
+  if (!isValidMlsRent(listRent)) {
+    flags.push({
+      code: "invalid_rent",
+      message: "List rent missing or zero — not confirmed",
+      field: "listRent",
+    });
+  }
+  if (!isValidMlsSqft(sqft)) {
+    flags.push({
+      code: "invalid_sqft",
+      message: "Square footage missing or out of range — not confirmed",
+      field: "sqft",
+    });
+  }
+  const rent = isValidMlsRent(listRent) ? listRent : null;
+  const area = isValidMlsSqft(sqft) ? sqft : null;
+  const psf = rent != null && area != null ? Math.round((rent / area) * 100) / 100 : null;
+
+  return {
+    mlsNumber,
+    addressLine1: line1,
+    unit,
+    city: null,
+    state: "RI",
+    postalCode: null,
+    listRent: rent,
+    status: "Active",
+    beds,
+    baths,
+    bathsRaw,
+    sqft: area,
+    psf,
+    daysOnMarket,
+    listDate,
+    yearBuilt: null,
+    propertyType: propertyType?.replace(/\s+/g, " ").trim() || null,
+    parking: null,
+    utilitiesTenant: null,
+    amenities: [],
+    description: null,
+    availability: null,
+    pageRefs: [page],
+    recordSource: "summary",
+    flags,
+    rawSnippets: [raw],
+    photoCandidates: [],
+  };
+}
+
+/**
  * RI State-Wide MLS CMA summary rows are often concatenated without separators.
  * Examples from live fixture:
  *   1Apartment87 Bentley Street #2 $1,3501424879 10/01/2026 1/0455 31
@@ -64,6 +173,9 @@ export function parseRiSummaryListingLine(
   line: string,
   page: number,
 ): MlsListing | null {
+  const ocr = parseRiOcrSummaryListingLine(line, page);
+  if (ocr) return ocr;
+
   const normalized = line.replace(/\s+/g, " ").trim();
   // Currency must not swallow MLS digits: $1,350 + 1424879 (7-digit RI MLS ids).
   // Baths often jammed as 1/0455 (= 1/0 baths + 455 sqft).
@@ -188,10 +300,25 @@ function mergeListings(primary: MlsListing, extra: Partial<MlsListing>): MlsList
 export async function parseRiMlsPdfBuffer(opts: {
   filename: string;
   bytes: Uint8Array;
+  /** When set (e.g. Claude OCR recovery), skip unpdf text extraction. */
+  preextractedText?: string | null;
 }): Promise<MlsParseResult> {
-  const pdf = await getDocumentProxy(opts.bytes.slice());
-  const { totalPages, text } = await extractText(pdf, { mergePages: false });
-  const pages = Array.isArray(text) ? text : [String(text)];
+  let pages: string[];
+  let totalPages: number;
+  if (opts.preextractedText && opts.preextractedText.trim()) {
+    // Keep form-feed / page markers if present; otherwise treat as one combined page.
+    const split = opts.preextractedText
+      .split(/\f|\n(?=Brief Summary of Compared Listings|Photo Gallery|#{0,3}\s*Page\s+\d+)/i)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    pages = split.length > 0 ? split : [opts.preextractedText];
+    totalPages = pages.length;
+  } else {
+    const pdf = await getDocumentProxy(opts.bytes.slice());
+    const extracted = await extractText(pdf, { mergePages: false });
+    totalPages = extracted.totalPages;
+    pages = Array.isArray(extracted.text) ? extracted.text : [String(extracted.text)];
+  }
   const warnings: ExtractionWarning[] = [];
   const byMls = new Map<string, MlsListing>();
   const dedupedMlsNumbers: string[] = [];
@@ -200,7 +327,11 @@ export async function parseRiMlsPdfBuffer(opts: {
   for (let i = 0; i < pages.length; i++) {
     const page = i + 1;
     const pageText = pages[i] ?? "";
-    if (!/Brief Summary of Compared Listings|Status:\s*Active/i.test(pageText)) {
+    if (
+      !/Brief Summary of Compared Listings|Status:\s*Active|MLS#\s*\d{6,8}\s*\|/i.test(
+        pageText,
+      )
+    ) {
       continue;
     }
     // Flatten soft line breaks inside property type labels / wrapped addresses

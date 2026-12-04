@@ -5,6 +5,8 @@ import {
   parseCurrency,
   parseNumber,
 } from "./normalize";
+import { recoverPdfTextWithClaude } from "./pdf-claude-ocr";
+import { assessExtractedPdfText } from "./pdf-text-quality";
 import type {
   ExtractionWarning,
   RentometerCandidate,
@@ -150,13 +152,41 @@ export async function parseRentometerPdfBuffer(opts: {
   filename: string;
   bytes: Uint8Array;
 }): Promise<RentometerPdfParseResult> {
-  const pdf = await getDocumentProxy(opts.bytes);
+  // unpdf may detach the underlying ArrayBuffer — keep a copy for OCR fallback.
+  const pdf = await getDocumentProxy(opts.bytes.slice());
   const { text } = await extractText(pdf, { mergePages: true });
-  const joined = Array.isArray(text) ? text.join("\n") : String(text ?? "");
+  let joined = Array.isArray(text) ? text.join("\n") : String(text ?? "");
+  const quality = assessExtractedPdfText(joined);
+  const recoveryWarnings: ExtractionWarning[] = [];
+
+  if (!quality.usable) {
+    const recovered = await recoverPdfTextWithClaude({
+      bytes: opts.bytes,
+      filename: opts.filename,
+      kind: "rentometer",
+    });
+    if (recovered.ok) {
+      joined = recovered.text;
+      recoveryWarnings.push({
+        code: "ai_text_recovery",
+        message: "Recovered readable text from an image-based Rentometer PDF automatically.",
+      });
+    } else {
+      recoveryWarnings.push({
+        code: "ai_text_recovery_failed",
+        message:
+          recovered.code === "missing_api_key"
+            ? "Could not read this Rentometer PDF automatically right now. Please try again shortly."
+            : "Could not read this Rentometer PDF automatically. Please try uploading again.",
+      });
+    }
+  }
+
   const parsed = parseRentometerPdfText(joined, opts.filename);
   return {
     kind: "pdf",
     sourceType: "rentometer_pdf",
     ...parsed,
+    warnings: [...recoveryWarnings, ...parsed.warnings],
   };
 }

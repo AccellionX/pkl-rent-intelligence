@@ -11,6 +11,7 @@ import type {
   HelloDataParseResult,
   HelloDataUnitTypeObservation,
 } from "./hellodata-types";
+import { recoverPdfTextWithClaude } from "./pdf-claude-ocr";
 import { assessExtractedPdfText } from "./pdf-text-quality";
 import type { ExtractionWarning } from "./types";
 
@@ -21,17 +22,89 @@ function bedsFromLabel(label: string): number | null {
 }
 
 /**
+ * Normalize Claude OCR / markdown-ish HelloData text into the layout
+ * expected by the existing Rent Comps parsers.
+ */
+export function normalizeHelloDataOcrText(text: string): string {
+  let t = text
+    .replace(/\r\n/g, "\n")
+    .replace(/\*\*/g, "")
+    // Strip markdown headings, but keep HelloData labels like "# Units" / "# Listings".
+    .replace(/^#{1,6}\s+(?!Units\b|Listings\b)/gm, "")
+    .replace(/^\s*[-*•]\s+/gm, "");
+
+  // "1. Kettle Point (1.49 mi), 12 Captain ..., City, ST ZIP; Mgmt"
+  t = t.replace(
+    /^\d+\.\s+([^\n(]+\(\d+(?:\.\d+)?\s*mi\))\s*,\s*([^;\n]+?)(?:;\s*([^\n]+))?$/gim,
+    (_full, name: string, address: string, rest?: string) => {
+      const lines = [String(name).trim(), String(address).trim()];
+      if (rest) {
+        const bits = String(rest)
+          .split(";")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        lines.push(...bits);
+      }
+      return lines.join("\n");
+    },
+  );
+
+  // Inline stats: "Similarity 40%; Leased 95.6% (-2.2%); Exposure 6.6% (+0.9%); Year Built 2018; Units 228; Stories 4"
+  t = t.replace(
+    /Similarity\s+(\d+(?:\.\d+)?)%\s*;\s*Leased\s+(\d+(?:\.\d+)?)%[^*;\n]*;\s*Exposure\s+(\d+(?:\.\d+)?)%[^*;\n]*;\s*Year Built\s+(\d{4})\s*;\s*(?:#\s*)?Units\s+(\d+)\s*;\s*Stories\s+(\d+)/gi,
+    (
+      _full,
+      sim: string,
+      leased: string,
+      exposure: string,
+      year: string,
+      units: string,
+      stories: string,
+    ) =>
+      [
+        `Similarity ${sim}%`,
+        `Leased ${leased}%`,
+        `Exposure ${exposure}%`,
+        `Year Built ${year}`,
+        `# Units ${units}`,
+        `Stories ${stories}`,
+      ].join("\n"),
+  );
+
+  // Unit lines: "1 BR: $2,334 / 699 / $3.34" or "1 BR: (blank)"
+  t = t.replace(
+    /^(Studio|\d+\s*BR)\s*:\s*\(blank\)\s*$/gim,
+    "$1",
+  );
+  t = t.replace(
+    /^(Studio|\d+\s*BR)\s*:\s*\$([0-9,]+)\s*\/\s*([0-9,]+)\s*\/\s*\$([0-9.]+)\s*$/gim,
+    "$1 $$$2 $3 $$$4",
+  );
+  t = t.replace(
+    /^(Studio|\d+\s*BR)\s*:\s*\$([0-9,]+)\s*$/gim,
+    "$1 $$$2",
+  );
+
+  if (!/\nRent Comps\n/i.test(`\n${t}`) && /(Comp Avg|Benchmark|Similarity\s+\d)/i.test(t)) {
+    t = `Rent Comps\nBenchmark your property against nearby comps.\n${t}`;
+  }
+
+  return t;
+}
+
+/**
  * Parse unit-type lines from HelloData Rent Comps cards.
  * Examples:
  *   1 BR $2,146 819 $2.62
  *   2 BR $1,950 900 $2.17
  *   2 BR $2,000
  *   1 BR
+ *   1 BR: $2,334 / 699 / $3.34  (OCR)
  */
 export function parseUnitLines(block: string): HelloDataUnitTypeObservation[] {
   const observations: HelloDataUnitTypeObservation[] = [];
   const lineRe =
-    /^(Studio|\d+\s*BR)(?:\s+\$([0-9,]+)(?:\s+([0-9,]+)\s+\$([0-9.]+))?)?\s*$/gim;
+    /^(Studio|\d+\s*BR)(?:\s*:)?(?:\s+\$([0-9,]+)(?:\s*(?:\/\s*)?([0-9,]+)\s*(?:\/\s*)?\$([0-9.]+))?)?\s*$/gim;
   let match: RegExpExecArray | null;
   while ((match = lineRe.exec(block)) !== null) {
     const label = match[1]!.replace(/\s+/g, " ").trim();
@@ -69,19 +142,20 @@ export function parseUnitLines(block: string): HelloDataUnitTypeObservation[] {
 }
 
 function extractRentCompsSection(text: string): string {
+  const padded = text.startsWith("\n") ? text : `\n${text}`;
   // Prefer the detailed card section ("Benchmark your property...").
-  const benchmark = text.search(/\nRent Comps\nBenchmark your property/i);
+  const benchmark = padded.search(/\nRent Comps\nBenchmark your property/i);
   if (benchmark >= 0) {
-    const from = text.slice(benchmark);
+    const from = padded.slice(benchmark);
     const end = from.search(
       /\nUnit Type Metrics\n|\nProperty Rankings\n|\nWeekly Market Activity\n|\nRents by Unit Type\n/,
     );
     return end > 0 ? from.slice(0, end) : from.slice(0, 12000);
   }
 
-  const start = text.search(/\nRent Comps\n/);
+  const start = padded.search(/\nRent Comps\n/);
   if (start < 0) return "";
-  const from = text.slice(start);
+  const from = padded.slice(start);
   const end = from.search(
     /\nUnit Type Metrics\n|\nProperty Rankings\n|\nWeekly Market Activity\n/,
   );
@@ -115,7 +189,7 @@ function extractMarketMetrics(text: string): HelloDataMarketUnitTypeMetric[] {
   const section = text.slice(sectionStart, sectionStart + 3500);
   const metrics: HelloDataMarketUnitTypeMetric[] = [];
   const blockRe =
-    /(Studio|\d+\s*BRs?)\s+Trailing 1 Month\n# Listings\s+(\d+)\nDays on Market\s+(\d+)\nAvg Sqft\s+([0-9,]+)\s*ft²\nAsking Rent \/ PSF\s+\$([0-9,]+)\s*\/\s*\$([0-9.]+)\nEffective Rent \/ PSF\s+\$([0-9,]+)\s*\/\s*\$([0-9.]+)/gi;
+    /(Studio|\d+\s*BRs?)\s+Trailing 1 Month\n#?\s*Listings\s+(\d+)\nDays on Market\s+(\d+)\nAvg Sqft\s+([0-9,]+)\s*ft²?\nAsking Rent \/ PSF\s+\$([0-9,]+)\s*\/\s*\$([0-9.]+)\nEffective Rent \/ PSF\s+\$([0-9,]+)\s*\/\s*\$([0-9.]+)/gi;
   let match: RegExpExecArray | null;
   while ((match = blockRe.exec(section)) !== null) {
     const label = match[1]!.replace(/\s+/g, " ").trim();
@@ -244,7 +318,8 @@ function parseRentCompBuildings(
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (!isBuildingHeader(line, subjectName)) continue;
-    const window = lines.slice(i, i + 10).join("\n");
+    // OCR recovery inserts more metadata lines (city/mgmt/similarity/etc.) before unit rows.
+    const window = lines.slice(i, i + 18).join("\n");
     if (!/(Studio|\d+\s*BR)/i.test(window)) continue;
     if (!isCompDistanceHeader(line)) {
       if (subjectHeaderSeen) continue;
@@ -496,42 +571,64 @@ export async function parseHelloDataPdfBuffer(opts: {
   filename: string;
   bytes: Uint8Array;
 }): Promise<HelloDataParseResult> {
-  void opts.filename;
-  const pdf = await getDocumentProxy(opts.bytes);
+  // unpdf may detach the underlying ArrayBuffer — keep a copy for OCR fallback.
+  const pdf = await getDocumentProxy(opts.bytes.slice());
   const { text } = await extractText(pdf, { mergePages: true });
-  const joined = Array.isArray(text) ? text.join("\n") : String(text ?? "");
+  let joined = Array.isArray(text) ? text.join("\n") : String(text ?? "");
   const quality = assessExtractedPdfText(joined);
+  const recoveryWarnings: ExtractionWarning[] = [];
+
   if (!quality.usable) {
-    return {
-      kind: "hellodata_pdf",
-      sourceType: "hellodata_pdf",
-      reportDate: null,
-      dateRange: null,
-      subjectName: null,
-      subjectAddress: null,
-      documentListingLinks: {
-        all: [],
-        zillow: null,
-        apartments: null,
-        websites: [],
-      },
-      buildings: [],
-      comparableBuildings: [],
-      marketMetrics: [],
-      warnings: [
-        {
-          code: "image_only_pdf",
-          message:
-            "This HelloData PDF looks like a scanned or image-only export with almost no readable text. Re-export from HelloData as a text PDF (not a screenshot/print image) and upload again.",
+    const recovered = await recoverPdfTextWithClaude({
+      bytes: opts.bytes,
+      filename: opts.filename,
+      kind: "hellodata",
+    });
+    if (recovered.ok) {
+      joined = normalizeHelloDataOcrText(recovered.text);
+      recoveryWarnings.push({
+        code: "ai_text_recovery",
+        message: "Recovered readable text from an image-based HelloData PDF automatically.",
+      });
+    } else {
+      return {
+        kind: "hellodata_pdf",
+        sourceType: "hellodata_pdf",
+        reportDate: null,
+        dateRange: null,
+        subjectName: null,
+        subjectAddress: null,
+        documentListingLinks: {
+          all: [],
+          zillow: null,
+          apartments: null,
+          websites: [],
         },
-      ],
-      textExcerpt: joined.slice(0, 2000),
-    };
+        buildings: [],
+        comparableBuildings: [],
+        marketMetrics: [],
+        warnings: [
+          {
+            code: "ai_text_recovery_failed",
+            message:
+              recovered.code === "missing_api_key"
+                ? "Could not read this HelloData PDF automatically right now. Please try again shortly."
+                : "Could not read this HelloData PDF automatically. Please try uploading again.",
+          },
+        ],
+        textExcerpt: joined.slice(0, 2000),
+      };
+    }
   }
+
   const parsed = parseHelloDataPdfText(joined);
   const annotLinks = await extractPdfAnnotationUrls(pdf);
   const merged = extractListingUrlsFromText(
     [...parsed.documentListingLinks.all, ...annotLinks.all].join("\n"),
   );
-  return { ...parsed, documentListingLinks: merged };
+  return {
+    ...parsed,
+    documentListingLinks: merged,
+    warnings: [...recoveryWarnings, ...parsed.warnings],
+  };
 }

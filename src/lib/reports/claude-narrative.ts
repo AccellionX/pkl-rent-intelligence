@@ -35,7 +35,7 @@ export type ClaudeNarrativeResult =
       usage?: ClaudeUsageMetrics;
     };
 
-const DEFAULT_MODEL = process.env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-4-5-20250929";
+const DEFAULT_MODEL = process.env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-5-5";
 
 export function getAnthropicApiKey(): string | null {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
@@ -112,7 +112,6 @@ export async function generateClaudeNarrative(
     const message = await client.messages.create({
       model,
       max_tokens: 2000,
-      temperature: 0.2,
       system: systemPrompt(),
       messages: [{ role: "user", content: userPrompt(promptPayload) }],
     });

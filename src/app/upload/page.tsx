@@ -524,11 +524,18 @@ function UploadContent() {
       }
 
       if (!opts?.silentToast) {
-        const imageOnly = parseWarnings.some((w) => w.code === "image_only_pdf");
-        if (imageOnly) {
-          toast.message(`${slotLabel} uploaded — needs a text PDF`, {
+        const recoveryFailed = parseWarnings.some(
+          (w) => w.code === "ai_text_recovery_failed",
+        );
+        const recovered = parseWarnings.some((w) => w.code === "ai_text_recovery");
+        if (recoveryFailed) {
+          toast.message(`${slotLabel} uploaded — could not read automatically`, {
+            description: "Please try uploading again in a moment.",
+          });
+        } else if (recovered) {
+          toast.success(`${slotLabel} uploaded`, {
             description:
-              "This file looks like a scanned or image-only export with no readable text. Re-export as a text-based PDF and upload again.",
+              "Image-based PDF was read automatically and saved for review.",
           });
         } else if (isZillow && zillowUnmatched) {
           toast.message(`${slotLabel} uploaded — property match needs attention`, {

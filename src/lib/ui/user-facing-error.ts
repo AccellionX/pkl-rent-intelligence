@@ -73,9 +73,12 @@ const TECHNICAL_PATTERNS: Array<{ re: RegExp; message: string }> = [
     message: "Network problem. Check your connection and try again.",
   },
   {
-    re: /image_only_pdf|image-only PDF|no extractable text|scanned PDF|OCR required/i,
-    message:
-      "This PDF looks like a scanned image with no selectable text. Export or save it as a text-based PDF and upload again.",
+    re: /ai_text_recovery_failed|Could not read this (HelloData|MLS)?\s*PDF automatically|AI document reading/i,
+    message: "Could not read this PDF automatically. Please try uploading again.",
+  },
+  {
+    re: /image_only_pdf|image-only PDF|no extractable text|scanned PDF|OCR required|text-based PDF/i,
+    message: "Could not read this PDF automatically. Please try uploading again.",
   },
   {
     re: /No Google Drive folder|Assign a Google Drive folder|folder assigned to this property/i,
