@@ -77,4 +77,40 @@ describe("apiErrorMessage", () => {
     );
     expect(msg).not.toMatch(/PGRST/i);
   });
+
+  it("surfaces Zod field errors instead of Request validation failed", () => {
+    const msg = apiErrorMessage(
+      {
+        error: {
+          code: "validation_error",
+          message: "Request validation failed",
+          details: {
+            formErrors: [],
+            fieldErrors: {
+              state: ["Too small: expected string to have >=2 characters"],
+              postalCode: ["Invalid input: expected string, received undefined"],
+            },
+          },
+        },
+      },
+      "Could not save property",
+    );
+    expect(msg).not.toMatch(/Request validation failed/i);
+    expect(msg).toMatch(/State/i);
+    expect(msg).toMatch(/Postal code/i);
+  });
+
+  it("falls back cleanly when validation details are empty", () => {
+    const msg = apiErrorMessage(
+      {
+        error: {
+          code: "validation_error",
+          message: "Request validation failed",
+          details: { formErrors: [], fieldErrors: {} },
+        },
+      },
+      "Could not save property",
+    );
+    expect(msg).toMatch(/check the highlighted fields|Could not save property/i);
+  });
 });

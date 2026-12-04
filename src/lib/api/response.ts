@@ -31,14 +31,25 @@ export function jsonError(error: unknown) {
   }
 
   if (error instanceof ZodError) {
+    const details = error.flatten();
+    const firstField = Object.entries(details.fieldErrors).find(
+      ([, msgs]) => Array.isArray(msgs) && msgs.length > 0,
+    );
+    const firstForm =
+      Array.isArray(details.formErrors) && details.formErrors[0]
+        ? String(details.formErrors[0])
+        : null;
+    const message = firstField
+      ? `${firstField[0]}: ${String((firstField[1] as string[])[0])}`
+      : firstForm || "Request validation failed";
     return NextResponse.json(
       {
         ok: false as const,
         mode: getAppMode(),
         error: {
           code: "validation_error",
-          message: "Request validation failed",
-          details: error.flatten(),
+          message,
+          details,
         },
       },
       { status: 400 },

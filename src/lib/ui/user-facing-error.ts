@@ -130,11 +130,137 @@ export function toUserFacingError(
   return cleaned.length > 180 ? `${cleaned.slice(0, 177)}…` : cleaned;
 }
 
+const FIELD_LABELS: Record<string, string> = {
+  organizationId: "Organization",
+  name: "Name",
+  marketingName: "Marketing name",
+  addressLine1: "Address",
+  addressLine2: "Address line 2",
+  city: "City",
+  state: "State",
+  postalCode: "Postal code",
+  country: "Country",
+  yearBuilt: "Year built",
+  stories: "Stories",
+  unitCount: "Unit count",
+  amenities: "Amenities",
+  externalLinks: "Listing links",
+  label: "Unit type name",
+  beds: "Bedrooms",
+  baths: "Bathrooms",
+  description: "Description",
+  unitTypeId: "Unit type",
+  title: "Report title",
+  periodStart: "Period start",
+  periodEnd: "Period end",
+  preparedBy: "Prepared by",
+  notes: "Notes",
+  recommendedRentLow: "Minimum recommended rent",
+  recommendedRentHigh: "Maximum recommended rent",
+  narrativeDraft: "Narrative draft",
+  narrativeApproved: "Approved narrative",
+  folderIdOrUrl: "Google Drive folder",
+  folderName: "Folder name",
+  create: "Create folder",
+  unitNumber: "Unit number",
+  sqft: "Square footage",
+  askingRent: "Asking rent",
+  marketRent: "Market rent",
+  status: "Status",
+  availableDate: "Available date",
+  floor: "Floor",
+  email: "Email",
+  password: "Password",
+  matchTier: "Match strength",
+  decision: "Review decision",
+  reason: "Review reason",
+};
+
+function humanizeFieldKey(key: string): string {
+  if (FIELD_LABELS[key]) return FIELD_LABELS[key];
+  return key
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatZodIssueMessage(raw: string): string {
+  const msg = String(raw ?? "").trim();
+  if (!msg) return "is invalid";
+  if (/invalid input: expected string, received undefined/i.test(msg)) {
+    return "is required";
+  }
+  if (/invalid input: expected number, received (nan|null|string|undefined)/i.test(msg)) {
+    return "must be a number";
+  }
+  if (/invalid uuid|invalid input: expected string, received/i.test(msg) && /uuid/i.test(msg)) {
+    return "is missing or invalid";
+  }
+  if (/too small|at least 1 character|string must contain at least/i.test(msg)) {
+    return "is required";
+  }
+  if (/invalid url/i.test(msg)) return "must be a valid URL";
+  if (/invalid date/i.test(msg)) return "must be a valid date (YYYY-MM-DD)";
+  return msg.replace(/\.$/, "");
+}
+
+/** Turn Zod flatten() details into a short staff-facing sentence. */
+export function formatValidationDetails(details: unknown): string | null {
+  if (!details || typeof details !== "object") return null;
+  const rec = details as {
+    formErrors?: unknown[];
+    fieldErrors?: Record<string, unknown>;
+  };
+  const parts: string[] = [];
+
+  if (Array.isArray(rec.formErrors)) {
+    for (const item of rec.formErrors) {
+      if (typeof item === "string" && item.trim()) {
+        parts.push(formatZodIssueMessage(item));
+      }
+    }
+  }
+
+  if (rec.fieldErrors && typeof rec.fieldErrors === "object") {
+    for (const [key, value] of Object.entries(rec.fieldErrors)) {
+      const messages = Array.isArray(value)
+        ? value.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        : typeof value === "string" && value.trim()
+          ? [value]
+          : [];
+      if (!messages.length) continue;
+      const label = humanizeFieldKey(key);
+      const detail = formatZodIssueMessage(messages[0]!);
+      parts.push(`${label} ${detail}`);
+    }
+  }
+
+  if (!parts.length) return null;
+  // Keep toast readable — first two issues, then a count.
+  if (parts.length === 1) return parts[0]!;
+  if (parts.length === 2) return `${parts[0]}; ${parts[1]}`;
+  return `${parts[0]}; ${parts[1]} (+${parts.length - 2} more)`;
+}
+
 export function apiErrorMessage(json: unknown, fallback?: string): string {
   if (json && typeof json === "object") {
-    const err = (json as { error?: { message?: string; code?: string } }).error;
-    if (err?.message) return toUserFacingError(err.message, fallback);
-    if (err?.code) return toUserFacingError(err.code, fallback);
+    const err = (json as {
+      error?: { message?: string; code?: string; details?: unknown };
+    }).error;
+    if (err) {
+      const fromDetails = formatValidationDetails(err.details);
+      if (fromDetails) {
+        return toUserFacingError(fromDetails, fallback);
+      }
+      if (err.message) {
+        // Generic Zod envelope — prefer fallback over opaque "Request validation failed".
+        if (/request validation failed/i.test(err.message)) {
+          return fallback ?? "Please check the highlighted fields and try again.";
+        }
+        return toUserFacingError(err.message, fallback);
+      }
+      if (err.code) return toUserFacingError(err.code, fallback);
+    }
   }
   return toUserFacingError(null, fallback);
 }
