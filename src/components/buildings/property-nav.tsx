@@ -58,7 +58,7 @@ export function PropertyNav({ buildingId }: { buildingId: string }) {
         </Button>
         <Button asChild size="sm" variant="gold">
           <Link href={`/buildings/${buildingId}/reports`}>
-            Start / continue report <ArrowRight className="ml-1 h-4 w-4" />
+            Report workspace <ArrowRight className="ml-1 h-4 w-4" />
           </Link>
         </Button>
       </div>

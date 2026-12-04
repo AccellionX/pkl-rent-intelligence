@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2, Download, FileText, HardDrive } from "lucide-react";
+import { Building2, Download, HardDrive } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { GuidedReportChrome } from "@/components/buildings/guided-report-chrome";
@@ -650,12 +650,14 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
   }
 
   const startReportForm = (
-    <Card className="mb-5">
+    <Card className="mb-5" id="start-report-form">
       <CardHeader>
-        <CardTitle>Start a report</CardTitle>
+        <CardTitle>
+          {reports.length === 0 ? "Start your first weekly report" : "Start another report"}
+        </CardTitle>
         <CardDescription>
-          Confirm the unit type and reporting period before creating. Suggested dates are a
-          starting point only — change them when you need a historical week.
+          Choose the unit type and reporting period, then create the report to open guided upload.
+          Suggested dates are a starting point — change them for a historical week.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3 md:grid-cols-2">
@@ -687,6 +689,14 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
               ))
             )}
           </select>
+          {unitTypes.length === 0 ? (
+            <p className="text-xs text-amber-800">
+              Add a unit type on the property page before starting a report.{" "}
+              <a className="underline" href={`/buildings/${propertyId}`}>
+                Open property setup
+              </a>
+            </p>
+          ) : null}
         </div>
         <div className="space-y-1">
           <Label htmlFor="report-prepared-by">Prepared by (optional)</Label>
@@ -739,7 +749,11 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
             </Button>
           ) : null}
         </div>
-        {message ? <p className="md:col-span-2 text-xs text-ink-muted">{message}</p> : null}
+        {message ? (
+          <p className="md:col-span-2 text-sm text-rose-700" role="alert">
+            {message}
+          </p>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -834,22 +848,24 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
               </Card>
             ) : null}
 
-            {(showStartReport || reports.length === 0 || drafts.length === 0) && startReportForm}
+            {/* Create form: always for first report; otherwise only when staff expands it. */}
+            {(reports.length === 0 || showStartReport) && startReportForm}
 
             {!showStartReport && reports.length > 0 ? (
-              <Button variant="outline" onClick={() => setShowStartReport(true)}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setShowStartReport(true);
+                  queueMicrotask(() => {
+                    document.getElementById("start-report-form")?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "start",
+                    });
+                  });
+                }}
+              >
                 Start another report
               </Button>
-            ) : null}
-
-            {reports.length === 0 && !showStartReport ? (
-              <EmptyState
-                icon={FileText}
-                title="No report runs yet"
-                description="Create a report with an explicit reporting period to open guided Step 1."
-                actionLabel="Start a report"
-                onAction={() => setShowStartReport(true)}
-              />
             ) : null}
           </div>
         ) : null}
