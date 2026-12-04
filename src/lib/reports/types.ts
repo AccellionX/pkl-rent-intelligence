@@ -124,6 +124,7 @@ export type CanonicalReportPayload = {
     photos?: Array<{
       id: string;
       storagePath: string;
+      storageBucket?: string | null;
       comparablePropertyId: string | null;
       sortOrder: number;
       crop: {

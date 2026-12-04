@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import type { CanonicalReportPayload } from "@/lib/reports/types";
 import { sectionsToPlainText } from "@/lib/reports/narrative-document";
+import { jsPdfImageFormat } from "@/lib/photos/load-for-pdf";
 import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
 import { money, num, psf } from "./format";
@@ -274,7 +275,7 @@ export function renderReportPdfWithJsPdf(opts: {
   doc.text(metaLines, MARGIN, y);
   y += metaLines.length * 11 + 14;
 
-  // Subject photos — prefer ordered photo records, fall back to photoPaths.
+  // Subject photos — only real embeds (1–3). Never paint empty placeholder grids.
   const subjectPaths = (
     (payload.property.photos ?? [])
       .filter((p) => !p.comparablePropertyId)
@@ -295,30 +296,19 @@ export function renderReportPdfWithJsPdf(opts: {
     const imgW = (contentW - gap * (subjectUrls.length - 1)) / subjectUrls.length;
     const imgH = imgW / (3 / 2);
     let x = MARGIN;
+    let anyDrawn = false;
     for (const url of subjectUrls) {
       try {
-        const format = url.includes("image/png") ? "PNG" : "JPEG";
+        const format = jsPdfImageFormat(url);
+        if (!format) continue;
         doc.addImage(url, format, x, y, imgW, imgH);
+        anyDrawn = true;
       } catch {
-        // Keep layout if one image decode fails.
+        // Skip failed decode — do not leave blank cards.
       }
       x += imgW + gap;
     }
-    y += imgH + 10;
-  } else {
-    const gap = 8;
-    const imgW = (contentW - gap * 2) / 3;
-    const imgH = imgW / (3 / 2);
-    for (let i = 0; i < 3; i++) {
-      const x = MARGIN + i * (imgW + gap);
-      doc.setDrawColor(184, 192, 204);
-      doc.setFillColor(238, 241, 245);
-      doc.roundedRect(x, y, imgW, imgH, 2, 2, "FD");
-      doc.setFontSize(8);
-      doc.setTextColor(107, 114, 135);
-      doc.text("Photo to be added", x + imgW / 2, y + imgH / 2, { align: "center" });
-    }
-    y += imgH + 10;
+    if (anyDrawn) y += imgH + 10;
   }
 
   // Subject stats strip
@@ -509,13 +499,26 @@ export function renderReportPdfWithJsPdf(opts: {
   autoTable(doc, {
     startY: y,
     margin: { left: MARGIN, right: MARGIN },
-    head: [["Property", "Source", "Built", "Sq ft", "Rent", "$ / sq ft", "DOM", "Distance"]],
+    head: [
+      [
+        "Property",
+        "Status",
+        "Source",
+        "Beds",
+        "Sq ft",
+        "List rent",
+        "$ / sq ft",
+        "DOM",
+        "Distance",
+      ],
+    ],
     body:
       payload.comparables.approvedIncluded.length > 0
         ? payload.comparables.approvedIncluded.map((c) => [
             c.name,
+            "Active",
             labelSource(c.sourceType),
-            "—",
+            String(payload.unitType.beds),
             c.sqftMin != null && c.sqftMax != null && c.sqftMin !== c.sqftMax
               ? `${c.sqftMin}–${c.sqftMax}`
               : num(c.sqftMin ?? c.sqftMax),
@@ -526,7 +529,19 @@ export function renderReportPdfWithJsPdf(opts: {
             num(c.daysOnMarket),
             c.distanceMiles != null ? `${c.distanceMiles} mi` : "—",
           ])
-        : [["No approved comparables in the pricing set", "—", "—", "—", "—", "—", "—", "—"]],
+        : [
+            [
+              "No approved comparables in the pricing set",
+              "—",
+              "—",
+              "—",
+              "—",
+              "—",
+              "—",
+              "—",
+              "—",
+            ],
+          ],
     styles: {
       fontSize: 8,
       cellPadding: 4,
@@ -583,7 +598,7 @@ export function renderReportPdfWithJsPdf(opts: {
     }
 
     for (const c of comps) {
-      y = ensureSpace(doc, y, 150);
+      y = ensureSpace(doc, y, 90);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(11);
       doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
@@ -595,46 +610,32 @@ export function renderReportPdfWithJsPdf(opts: {
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
       doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
-      const addr = `${c.addressLine1}, ${c.city}, ${c.state}${c.distanceMiles != null ? ` · ${c.distanceMiles} mi` : ""} · ${labelSource(c.sourceType)}`;
+      const addr = `${c.addressLine1}, ${c.city}, ${c.state}${c.distanceMiles != null ? ` · ${c.distanceMiles} mi` : ""} · ${labelSource(c.sourceType)} · Active`;
       doc.text(doc.splitTextToSize(addr, contentW), MARGIN, y);
       y += 14;
 
-      // Photo placeholders / embeds
-      const compUrls = c.photoPaths
-        .slice(0, 3)
+      // At most one real photo per comparable — never blank placeholder rows.
+      const compUrl = c.photoPaths
         .map((p) => photoDataUrls[p])
-        .filter((u): u is string => Boolean(u));
-      const gap = 6;
-      const imgW = (contentW - gap * 2) / 3;
-      const imgH = imgW / (3 / 2);
-      for (let i = 0; i < 3; i++) {
-        const x = MARGIN + i * (imgW + gap);
-        const url = compUrls[i];
-        if (url) {
-          try {
-            const format = url.includes("image/png") ? "PNG" : "JPEG";
-            doc.addImage(url, format, x, y, imgW, imgH);
-          } catch {
-            doc.setFillColor(238, 241, 245);
-            doc.roundedRect(x, y, imgW, imgH, 2, 2, "F");
-          }
-        } else {
-          doc.setDrawColor(184, 192, 204);
-          doc.setFillColor(238, 241, 245);
-          doc.roundedRect(x, y, imgW, imgH, 2, 2, "FD");
-          doc.setFontSize(7);
-          doc.setTextColor(107, 114, 135);
-          doc.text("Photo from live listing to be added", x + imgW / 2, y + imgH / 2, {
-            align: "center",
-          });
+        .find((u): u is string => Boolean(u));
+      if (compUrl) {
+        const imgW = Math.min(220, contentW * 0.42);
+        const imgH = imgW / (3 / 2);
+        y = ensureSpace(doc, y, imgH + 12);
+        try {
+          const format = jsPdfImageFormat(compUrl);
+          if (format) doc.addImage(compUrl, format, MARGIN, y, imgW, imgH);
+        } catch {
+          // Skip failed decode.
         }
+        y += imgH + 8;
       }
-      y += imgH + 10;
 
       // Mini stats
       doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
       doc.roundedRect(MARGIN, y, contentW, 32, 2, 2, "F");
       const mini: Array<[string, string]> = [
+        ["Status", "Active"],
         ["Bed / bath", `${payload.unitType.beds}/${payload.unitType.baths}`],
         [
           "Sq ft",
@@ -643,14 +644,13 @@ export function renderReportPdfWithJsPdf(opts: {
             : num(c.sqftMin ?? c.sqftMax),
         ],
         [
-          "Rent",
+          "List rent",
           c.rentMin != null && c.rentMax != null && c.rentMin !== c.rentMax
             ? `${money(c.rentMin)}–${money(c.rentMax)}`
             : money(c.monthlyRent),
         ],
         ["$ / sq ft", psf(c.psf)],
-        ["Distance", c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"],
-        ["Days on market", num(c.daysOnMarket)],
+        ["DOM", num(c.daysOnMarket)],
       ];
       const miniW = contentW / mini.length;
       mini.forEach(([label, value], i) => {
@@ -661,7 +661,11 @@ export function renderReportPdfWithJsPdf(opts: {
         doc.text(label, x, y + 11);
         doc.setFont("helvetica", "bold");
         doc.setFontSize(8);
-        doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+        doc.setTextColor(
+          label === "Status" ? 22 : PDF_BRAND.ink.r,
+          label === "Status" ? 128 : PDF_BRAND.ink.g,
+          label === "Status" ? 62 : PDF_BRAND.ink.b,
+        );
         doc.text(value, x, y + 23);
       });
       y += 40;

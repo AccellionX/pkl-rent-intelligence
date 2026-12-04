@@ -198,7 +198,7 @@ export async function assembleReportPayload(
   const { data: photos } = await supabase
     .from("report_photos")
     .select(
-      "id, property_id, comparable_property_id, storage_path, sort_order, crop_metadata, source",
+      "id, property_id, comparable_property_id, storage_path, storage_bucket, sort_order, crop_metadata, source",
     )
     .eq("organization_id", report.organization_id)
     .eq("property_id", report.property_id);
@@ -207,6 +207,7 @@ export async function assembleReportPayload(
     .map((p) => ({
       id: p.id,
       storagePath: p.storage_path,
+      storageBucket: p.storage_bucket,
       comparablePropertyId: p.comparable_property_id,
       sortOrder: p.sort_order,
       source: p.source,

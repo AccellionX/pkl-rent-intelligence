@@ -73,14 +73,13 @@ export function buildReportHtml(opts: {
       : payload.property.photoPaths
   ).slice(0, 3);
 
-  const subjectPhotosHtml = Array.from({ length: 3 }, (_, i) => {
-    const path = subjectPaths[i];
-    const record = photoRecords.find((p) => p.storagePath === path);
-    if (path && photos[path]) {
+  const subjectPhotosHtml = subjectPaths
+    .filter((path) => Boolean(photos[path]))
+    .map((path) => {
+      const record = photoRecords.find((p) => p.storagePath === path);
       return croppedImg(photos[path]!, record?.crop ?? null, "Subject");
-    }
-    return `<div class="photo-placeholder">Photo to be added</div>`;
-  }).join("");
+    })
+    .join("");
 
   const unitsRows = payload.availableUnits
     .map((u) => {
@@ -120,6 +119,7 @@ export function buildReportHtml(opts: {
           : num(c.sqftMin ?? c.sqftMax);
       return `<tr>
         <td>${escapeHtml(c.name)}</td>
+        <td>Active</td>
         <td>${escapeHtml(c.sourceType)}</td>
         <td>${escapeHtml(c.matchTier ?? "—")}</td>
         <td>${sqft}</td>
@@ -136,21 +136,20 @@ export function buildReportHtml(opts: {
   );
   const compCards = payload.comparables.approvedIncluded
     .map((c) => {
-      const imgs = Array.from({ length: 3 }, (_, i) => {
-        const p = c.photoPaths[i];
-        return p && photos[p]
-          ? croppedImg(photos[p]!, cropByPath.get(p) ?? null, "")
-          : `<div class="photo-placeholder">Photo from live listing to be added</div>`;
-      }).join("");
+      const firstPhoto = c.photoPaths.find((p) => photos[p]);
+      const img = firstPhoto
+        ? `<div class="photo-row single">${croppedImg(photos[firstPhoto]!, cropByPath.get(firstPhoto) ?? null, "")}</div>`
+        : "";
       return `<article class="comp-card avoid-break">
         <div class="comp-head">
           <h3>${escapeHtml(c.name)}</h3>
           <span class="tier">${escapeHtml(c.matchTier ?? "")}</span>
         </div>
-        <p class="meta">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)} · ${c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"} · ${escapeHtml(c.sourceType)}</p>
-        <div class="photo-row">${imgs}</div>
+        <p class="meta">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)} · ${c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"} · ${escapeHtml(c.sourceType)} · Active</p>
+        ${img}
         <dl>
-          <div><dt>Rent</dt><dd>${money(c.monthlyRent)}</dd></div>
+          <div><dt>Status</dt><dd>Active</dd></div>
+          <div><dt>List rent</dt><dd>${money(c.monthlyRent)}</dd></div>
           <div><dt>$ / sq ft</dt><dd>${psf(c.psf)}</dd></div>
           <div><dt>DOM</dt><dd>${num(c.daysOnMarket)}</dd></div>
         </dl>
@@ -224,7 +223,8 @@ export function buildReportHtml(opts: {
   .meta { color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); font-size: 9pt; }
   h2 { font-size: 13pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); margin: 18px 0 8px; page-break-after: avoid; }
   h3 { font-size: 11pt; margin: 12px 0 6px; page-break-after: avoid; }
-  .photo-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+  .photo-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 10px 0; max-width: 100%; }
+  .photo-row.single { grid-template-columns: minmax(140px, 240px); }
   .photo-row img, .crop-frame { width: 100%; height: 110px; object-fit: cover; }
   .crop-frame { position: relative; overflow: hidden; aspect-ratio: 3 / 2; background: #eef1f5; }
   .crop-frame img { position: absolute; max-width: none; object-fit: fill; }
@@ -259,7 +259,7 @@ ${draftBanner}
   <div class="subtitle">${escapeHtml(payload.property.name)} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath</div>
   <p class="meta">${escapeHtml(payload.property.addressLine1)}, ${escapeHtml(payload.property.city)}, ${escapeHtml(payload.property.state)} ${escapeHtml(payload.property.postalCode)} · Prepared by ${escapeHtml(payload.report.preparedBy ?? PDF_BRAND.company)} · ${escapeHtml(payload.report.periodStart)} – ${escapeHtml(payload.report.periodEnd)}</p>
 
-  <div class="photo-row">${subjectPhotosHtml}</div>
+  ${subjectPhotosHtml ? `<div class="photo-row">${subjectPhotosHtml}</div>` : ""}
 
   <h2>Subject property</h2>
   <div class="stats-strip">
@@ -300,7 +300,7 @@ ${draftBanner}
   </div>
 
   <h2>The comparables side by side</h2>
-  <table><thead><tr><th>Property</th><th>Source</th><th>Match</th><th>Sq ft</th><th>Rent</th><th>$/sf</th><th>DOM</th><th>Dist</th></tr></thead><tbody>${compsTable || "<tr><td colspan=8>No eligible approved comps</td></tr>"}</tbody></table>
+  <table><thead><tr><th>Property</th><th>Status</th><th>Source</th><th>Match</th><th>Sq ft</th><th>List rent</th><th>$/sf</th><th>DOM</th><th>Dist</th></tr></thead><tbody>${compsTable || "<tr><td colspan=9>No eligible approved comps</td></tr>"}</tbody></table>
   <h3>How we chose comparables</h3>
   <ul>${payload.comparables.methodology.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>
 
