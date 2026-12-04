@@ -84,7 +84,6 @@ function LiveBuildingDetailInner({ propertyId }: { propertyId: string }) {
   const [aptsLink, setAptsLink] = useState("");
   const [websiteLink, setWebsiteLink] = useState("");
   const [propertyNotes, setPropertyNotes] = useState("");
-  const [newUt, setNewUt] = useState({ label: "", beds: "", baths: "" });
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -183,41 +182,6 @@ function LiveBuildingDetailInner({ propertyId }: { propertyId: string }) {
       load();
     } catch (err) {
       toast.error(toUserFacingError(err, "Could not save property"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function createUnitType() {
-    if (busy) return;
-    if (!newUt.label.trim()) {
-      toast.error("Enter a unit type name");
-      return;
-    }
-    const beds = Number(newUt.beds);
-    const baths = Number(newUt.baths);
-    if (!Number.isFinite(beds) || beds < 0 || !Number.isFinite(baths) || baths < 0) {
-      toast.error("Enter bedrooms and bathrooms");
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/properties/${propertyId}/unit-types`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          label: newUt.label.trim(),
-          beds,
-          baths,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.ok) throw new Error(apiErrorMessage(json, "Could not create unit type"));
-      toast.success("Unit type created successfully.");
-      setNewUt({ label: "", beds: "", baths: "" });
-      load();
-    } catch (err) {
-      toast.error(toUserFacingError(err, "Could not create unit type"));
     } finally {
       setBusy(false);
     }
@@ -439,46 +403,16 @@ function LiveBuildingDetailInner({ propertyId }: { propertyId: string }) {
               <CardHeader>
                 <CardTitle className="text-base">Unit types & available units</CardTitle>
                 <CardDescription>
-                  Reports are unit-type scoped. Available units stay under each type.
+                  Add a unit type and its first available unit together. Types with no units yet
+                  stay open so you can finish them immediately.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <Label className="text-xs">Unit type name</Label>
-                    <Input
-                      value={newUt.label}
-                      onChange={(e) => setNewUt({ ...newUt, label: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Bedrooms</Label>
-                    <Input
-                      value={newUt.beds}
-                      onChange={(e) => setNewUt({ ...newUt, beds: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Bathrooms</Label>
-                    <Input
-                      value={newUt.baths}
-                      onChange={(e) => setNewUt({ ...newUt, baths: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  pending={busy}
-                  onClick={() => void createUnitType()}
-                >
-                  Add unit type
-                </Button>
-
                 <LiveSubjectUnitsManager
                   propertyId={propertyId}
                   unitTypes={unitTypes}
                   embedded
+                  onUnitTypesChange={load}
                   listingLinks={{
                     zillow: zillowLink.trim().startsWith("http") ? zillowLink.trim() : undefined,
                     apartments: aptsLink.trim().startsWith("http")
