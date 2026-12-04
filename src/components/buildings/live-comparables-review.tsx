@@ -57,7 +57,7 @@ type MarketMetric = {
 
 type UnitRow = {
   id: string;
-  kind: "unit_data";
+  kind: "unit_data" | "extraction";
   status: string;
   matchTier: string | null;
   sourceType: string;
@@ -867,7 +867,12 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
               <div key={u.id} className="rounded-lg border border-border px-3 py-3 text-sm">
                 <div className="font-medium text-navy">{u.label}</div>
                 <p className="text-ink-muted">
-                  {labelSourceType(u.sourceType)} · {u.notes || "Excluded"}
+                  {labelSourceType(u.sourceType)}
+                  {u.addressLine1 || u.city
+                    ? ` · ${[u.addressLine1, u.city].filter(Boolean).join(", ")}`
+                    : ""}
+                  {u.rentMin != null ? ` · ${money(u.rentMin)}` : ""}
+                  {` · ${u.notes || "Excluded"}`}
                 </p>
               </div>
             ))

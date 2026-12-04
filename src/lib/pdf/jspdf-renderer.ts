@@ -8,52 +8,68 @@ import { money, num, psf } from "./format";
 
 type DocWithTable = jsPDF & { lastAutoTable?: { finalY: number } };
 
-function drawHeader(doc: jsPDF, title: string, subtitle: string) {
-  const w = doc.internal.pageSize.getWidth();
-  doc.setFillColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.rect(0, 0, w, 56, "F");
-  doc.setFillColor(PDF_BRAND.gold.r, PDF_BRAND.gold.g, PDF_BRAND.gold.b);
-  doc.rect(0, 56, w, 3, "F");
-  doc.setTextColor(PDF_BRAND.gold.r, PDF_BRAND.gold.g, PDF_BRAND.gold.b);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.text(PDF_BRAND.company.toUpperCase(), PDF_BRAND.marginPt, 22);
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(14);
-  doc.text(title, PDF_BRAND.marginPt, 40);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.setTextColor(220, 226, 235);
-  doc.text(subtitle, PDF_BRAND.marginPt, 52);
+const MARGIN = 48;
+const BEIGE = { r: 245, g: 236, b: 214 };
+const GOLD_INK = { r: 140, g: 105, b: 28 };
+const RULE = { r: 210, g: 216, b: 224 };
+
+function formatPreparedDate(isoOrDate: string | null | undefined): string {
+  if (!isoOrDate) return "";
+  const d = new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return isoOrDate;
+  return d.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
 }
 
-function drawFooters(doc: jsPDF, payload: CanonicalReportPayload, mode: PdfMode) {
+function splitAmenities(amenities: string[]): { inUnit: string[]; building: string[] } {
+  const inUnit: string[] = [];
+  const building: string[] = [];
+  for (const raw of amenities) {
+    const a = raw.trim();
+    if (!a) continue;
+    if (
+      /washer|dryer|dishwasher|appliances|air conditioning|central air|flooring|kitchen|bath|balcony|patio|closet|heat|granite|cabinet|refrigerator|range|hookup/i.test(
+        a,
+      )
+    ) {
+      inUnit.push(a);
+    } else {
+      building.push(a);
+    }
+  }
+  return { inUnit, building };
+}
+
+function drawCenteredFooter(doc: jsPDF, payload: CanonicalReportPayload, mode: PdfMode) {
   const pageCount = doc.getNumberOfPages();
   const w = doc.internal.pageSize.getWidth();
   const h = doc.internal.pageSize.getHeight();
   for (let i = 1; i <= pageCount; i++) {
     doc.setPage(i);
+    doc.setDrawColor(RULE.r, RULE.g, RULE.b);
+    doc.setLineWidth(0.6);
+    doc.line(MARGIN, h - 36, w - MARGIN, h - 36);
+    doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(140, 150, 160);
-    const label = `${payload.property.name} · ${payload.unitType.label} · ${PDF_BRAND.company} · Page ${i} of ${pageCount}`;
-    doc.text(label, PDF_BRAND.marginPt, h - 22);
+    const label = `${payload.property.name} · ${payload.unitType.label} Rental Pricing Analysis · ${PDF_BRAND.company} · Page ${i}`;
+    doc.text(label, w / 2, h - 22, { align: "center" });
     if (mode === "draft") {
       doc.setTextColor(PDF_BRAND.danger.r, PDF_BRAND.danger.g, PDF_BRAND.danger.b);
-      doc.text("DRAFT / INCOMPLETE", w - PDF_BRAND.marginPt - 110, h - 22);
+      doc.setFont("helvetica", "bold");
+      doc.text("DRAFT / INCOMPLETE", w - MARGIN, h - 22, { align: "right" });
     }
   }
 }
 
 function ensureSpace(doc: DocWithTable, y: number, need: number): number {
   const h = doc.internal.pageSize.getHeight();
-  if (y + need < h - 40) return y;
+  if (y + need < h - 48) return y;
   doc.addPage();
-  drawHeader(
-    doc,
-    "Rental Pricing Analysis",
-    doc.getNumberOfPages() > 1 ? "Continued" : "",
-  );
-  return 72;
+  return 56;
 }
 
 function labelSource(source: string): string {
@@ -65,119 +81,147 @@ function labelSource(source: string): string {
 }
 
 function labelMatch(tier: string | null | undefined): string {
-  if (tier === "strongest") return "Strongest";
-  if (tier === "moderate") return "Moderate";
-  if (tier === "context") return "Context";
+  if (tier === "strongest") return "Strongest match";
+  if (tier === "moderate") return "Moderate match";
+  if (tier === "context") return "Context only";
   return "—";
 }
 
-/** Simple rent-range chart from approved payload values only — no invented points. */
+function drawSectionTitle(doc: jsPDF, title: string, y: number): number {
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+  doc.text(title, MARGIN, y);
+  return y + 16;
+}
+
+function drawBullets(doc: DocWithTable, items: string[], x: number, y: number, maxW: number): number {
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+  if (!items.length) {
+    doc.text("• —", x, y);
+    return y + 12;
+  }
+  let cursor = y;
+  for (const item of items) {
+    const lines = doc.splitTextToSize(`• ${item}`, maxW);
+    cursor = ensureSpace(doc, cursor, lines.length * 11 + 2);
+    doc.text(lines, x, cursor);
+    cursor += lines.length * 11 + 1;
+  }
+  return cursor;
+}
+
+/**
+ * Horizontal rent-range chart matching the 855 gold reference:
+ * outlined comparable range box, grey ticks per comp, navy recommended bar.
+ */
 function drawRentRangeChart(
   doc: DocWithTable,
   payload: CanonicalReportPayload,
-  margin: number,
   contentW: number,
   startY: number,
 ): number {
   const chart = payload.pricing.chart;
   const comps = chart.compMonthlyRents.filter((n) => Number.isFinite(n));
-  const subject = chart.subjectRents.filter((n) => Number.isFinite(n));
-  if (comps.length === 0 && subject.length === 0) return startY;
-
-  let y = ensureSpace(doc, startY, 130);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text("Rent comparison", margin, y);
-  y += 14;
-
-  // Incomplete draft: subject-only is not a market comparison chart.
   if (comps.length === 0) {
+    let y = ensureSpace(doc, startY, 40);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
     const msg = doc.splitTextToSize(
-      "Comparable rent comparison will appear here after you review and approve comparable properties. The subject asking rent alone is not shown as a market chart.",
+      "Comparable rent comparison will appear here after you review and approve comparable properties.",
       contentW,
     );
-    doc.text(msg, margin, y);
+    doc.text(msg, MARGIN, y);
     return y + msg.length * 12 + 8;
   }
 
-  const chartH = 90;
-  const chartX = margin;
+  let y = ensureSpace(doc, startY, 110);
+  const chartH = 70;
+  const chartX = MARGIN;
   const chartY = y;
   const chartW = contentW;
 
-  doc.setDrawColor(230, 234, 240);
-  doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
-  doc.roundedRect(chartX, chartY, chartW, chartH, 4, 4, "FD");
-
   const values = [
     ...comps,
-    ...subject,
+    ...chart.subjectRents,
     chart.rangeLow,
     chart.rangeHigh,
     chart.blendedAverage,
     chart.recommendedLow,
     chart.recommendedHigh,
   ].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
-  const minV = Math.min(...values) * 0.92;
+  const minV = Math.min(...values) * 0.95;
   const maxV = Math.max(...values) * 1.05;
   const span = Math.max(maxV - minV, 1);
-  const barW = Math.min(28, (chartW - 40) / Math.max(comps.length + subject.length, 1));
+  const toX = (v: number) => chartX + ((v - minV) / span) * chartW;
 
-  const toY = (v: number) => chartY + chartH - 12 - ((v - minV) / span) * (chartH - 28);
+  // Axis baseline
+  doc.setDrawColor(RULE.r, RULE.g, RULE.b);
+  doc.setLineWidth(1);
+  doc.line(chartX, chartY + chartH - 18, chartX + chartW, chartY + chartH - 18);
 
-  // Recommended range band (light gold outline)
-  if (chart.recommendedLow != null && chart.recommendedHigh != null) {
-    const y1 = toY(chart.recommendedHigh);
-    const y2 = toY(chart.recommendedLow);
-    doc.setDrawColor(PDF_BRAND.gold.r, PDF_BRAND.gold.g, PDF_BRAND.gold.b);
-    doc.setFillColor(255, 248, 230);
-    doc.rect(chartX + 8, y1, chartW - 16, Math.max(y2 - y1, 2), "FD");
+  // Axis labels
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
+  const ticks = 5;
+  for (let i = 0; i <= ticks; i++) {
+    const v = minV + (span * i) / ticks;
+    const x = toX(v);
+    doc.text(money(Math.round(v)), x, chartY + chartH - 6, { align: "center" });
   }
 
-  // Comp bars
-  comps.forEach((rent, i) => {
-    const x = chartX + 16 + i * (barW + 6);
-    const top = toY(rent);
-    const h = chartY + chartH - 12 - top;
+  // Full comparable range outline
+  if (chart.rangeLow != null && chart.rangeHigh != null) {
+    const x1 = toX(chart.rangeLow);
+    const x2 = toX(chart.rangeHigh);
+    doc.setDrawColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+    doc.setLineWidth(0.8);
+    doc.setFillColor(255, 255, 255);
+    doc.rect(x1, chartY + 28, Math.max(x2 - x1, 2), 18, "D");
+  }
+
+  // Comp ticks
+  doc.setDrawColor(150, 158, 170);
+  doc.setLineWidth(1.2);
+  for (const rent of comps) {
+    const x = toX(rent);
+    doc.line(x, chartY + 26, x, chartY + 48);
+  }
+
+  // Recommended navy bar
+  if (chart.recommendedLow != null && chart.recommendedHigh != null) {
+    const x1 = toX(chart.recommendedLow);
+    const x2 = toX(chart.recommendedHigh);
     doc.setFillColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-    doc.rect(x, top, barW, Math.max(h, 1), "F");
-  });
-
-  // Subject bars (gold)
-  subject.forEach((rent, i) => {
-    const x = chartX + 16 + (comps.length + i) * (barW + 6);
-    const top = toY(rent);
-    const h = chartY + chartH - 12 - top;
-    doc.setFillColor(PDF_BRAND.gold.r, PDF_BRAND.gold.g, PDF_BRAND.gold.b);
-    doc.rect(x, top, barW, Math.max(h, 1), "F");
-  });
-
-  // Blended average line
-  if (chart.blendedAverage != null) {
-    const ly = toY(chart.blendedAverage);
-    doc.setDrawColor(PDF_BRAND.gold.r, PDF_BRAND.gold.g, PDF_BRAND.gold.b);
-    doc.setLineWidth(1);
-    doc.line(chartX + 8, ly, chartX + chartW - 8, ly);
+    doc.roundedRect(x1, chartY + 8, Math.max(x2 - x1, 4), 14, 2, 2, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7);
+    doc.setTextColor(255, 255, 255);
+    const recLabel = `Recommended: ${money(chart.recommendedLow)}–${money(chart.recommendedHigh)}`.replace(
+      /\$/g,
+      "",
+    );
+    doc.text(recLabel, (x1 + x2) / 2, chartY + 18, { align: "center" });
   }
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
   doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
-  doc.text(
-    `Comparable rents (navy) · Subject asking (gold) · Recommended band ${money(chart.recommendedLow)}–${money(chart.recommendedHigh)} · Blended ${money(chart.blendedAverage)}`,
-    margin,
-    chartY + chartH + 12,
+  const legend = doc.splitTextToSize(
+    `Navy bar: recommended asking rent. Outlined box: full comparable range (${money(chart.rangeLow)}–${money(chart.rangeHigh)}). Grey ticks: each comparable.`,
+    contentW,
   );
-  return chartY + chartH + 24;
+  doc.text(legend, MARGIN, chartY + chartH + 8);
+  return chartY + chartH + 8 + legend.length * 9 + 10;
 }
 
 /**
- * Deployment-safe Letter PDF renderer driven solely by CanonicalReportPayload.
- * Section order mirrors the 855 Providence reference structure.
+ * Deployment-safe Letter PDF renderer. Layout mirrors the 855 Providence
+ * “Rental Pricing Analysis” gold reference (cover → recommendation → comps → weekly).
  */
 export function renderReportPdfWithJsPdf(opts: {
   payload: CanonicalReportPayload;
@@ -188,272 +232,279 @@ export function renderReportPdfWithJsPdf(opts: {
   const photoDataUrls = opts.photoDataUrls ?? {};
   const doc = new jsPDF({ unit: "pt", format: PDF_BRAND.pageFormat }) as DocWithTable;
   const pageWidth = doc.internal.pageSize.getWidth();
-  const margin = PDF_BRAND.marginPt;
-  const contentW = pageWidth - margin * 2;
+  const contentW = pageWidth - MARGIN * 2;
 
-  const subtitle = `${payload.property.addressLine1}, ${payload.property.city}, ${payload.property.state} ${payload.property.postalCode} · ${payload.report.periodStart} – ${payload.report.periodEnd} · Prepared by ${payload.report.preparedBy ?? PDF_BRAND.company}`;
-  drawHeader(doc, "Rental Pricing Analysis", subtitle);
+  let y = 52;
 
-  let y = 78;
   if (mode === "draft") {
     doc.setFillColor(255, 243, 205);
-    doc.rect(0, 59, pageWidth, 18, "F");
+    doc.rect(0, 0, pageWidth, 22, "F");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9);
     doc.setTextColor(122, 91, 0);
-    doc.text("DRAFT / INCOMPLETE — Not a finalized owner report", margin, 71);
-    y = 92;
+    doc.text("DRAFT / INCOMPLETE — Not a finalized owner report", MARGIN, 14);
+    y = 40;
   }
 
-  // --- Page 1 style: subject ---
-  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+  // --- Cover header (855 style: title left, company right — no solid navy banner) ---
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(16);
-  doc.text(payload.property.name, margin, y);
-  y += 14;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
-  doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
-  doc.text(
-    `${payload.unitType.label} · ${payload.unitType.beds} bed / ${payload.unitType.baths} bath`,
-    margin,
-    y,
-  );
-  y += 18;
+  doc.setFontSize(22);
+  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+  doc.text("Rental Pricing Analysis", MARGIN, y);
+  doc.setFontSize(8);
+  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+  doc.text(PDF_BRAND.company.toUpperCase(), pageWidth - MARGIN, y - 8, { align: "right" });
+  y += 22;
 
-  doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
-  doc.roundedRect(margin, y, contentW, 64, 6, 6, "F");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text("Subject property", margin + 12, y + 16);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
+  doc.setFontSize(13);
   doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
   doc.text(
-    `Built ${num(payload.property.yearBuilt)}  ·  Units/stories ${num(payload.property.unitCount)} / ${num(payload.property.stories)}  ·  Photos: ${payload.property.photoPaths.length ? `${payload.property.photoPaths.length} on file` : "Photo to be added"}`,
-    margin + 12,
-    y + 34,
+    `${payload.property.name} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath`,
+    MARGIN,
+    y,
   );
-  const amenityLine = doc.splitTextToSize(
-    `Amenities: ${payload.property.amenities.join(", ") || "—"}`,
-    contentW - 24,
-  );
-  doc.text(amenityLine, margin + 12, y + 50);
-  y += 78;
+  y += 14;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
+  const prepared = payload.report.preparedBy ?? PDF_BRAND.company;
+  const meta = `${payload.property.addressLine1}, ${payload.property.city}, ${payload.property.state} ${payload.property.postalCode} · Prepared by ${prepared} · ${formatPreparedDate(payload.assembledAt) || `${payload.report.periodStart} – ${payload.report.periodEnd}`}`;
+  const metaLines = doc.splitTextToSize(meta, contentW);
+  doc.text(metaLines, MARGIN, y);
+  y += metaLines.length * 11 + 14;
 
+  // Subject photos
   const subjectPaths = payload.property.photoPaths.slice(0, 3);
   const subjectUrls = subjectPaths
     .map((p) => photoDataUrls[p])
     .filter((u): u is string => Boolean(u));
   if (subjectUrls.length > 0) {
     const gap = 8;
-    const imgW =
-      subjectUrls.length === 1
-        ? Math.min(260, contentW * 0.45)
-        : (contentW - gap * (subjectUrls.length - 1)) / subjectUrls.length;
-    const imgH = imgW / (4 / 3);
-    let x = margin;
-    for (const subjectDataUrl of subjectUrls) {
+    const imgW = (contentW - gap * (subjectUrls.length - 1)) / subjectUrls.length;
+    const imgH = imgW / (3 / 2);
+    let x = MARGIN;
+    for (const url of subjectUrls) {
       try {
-        const format = subjectDataUrl.includes("image/png") ? "PNG" : "JPEG";
-        doc.addImage(subjectDataUrl, format, x, y, imgW, imgH);
+        const format = url.includes("image/png") ? "PNG" : "JPEG";
+        doc.addImage(url, format, x, y, imgW, imgH);
       } catch {
-        // Keep layout if one image decode fails — never substitute demo art.
+        // Keep layout if one image decode fails.
       }
       x += imgW + gap;
     }
-    y += imgH + 12;
-  } else if (!payload.property.photoPaths.length) {
-    doc.setDrawColor(184, 192, 204);
-    doc.setFillColor(238, 241, 245);
-    doc.roundedRect(margin, y, 180, 120, 4, 4, "FD");
-    doc.setFontSize(8);
-    doc.setTextColor(107, 114, 135);
-    doc.text("Photo to be added", margin + 48, y + 64);
-    y += 132;
+    y += imgH + 10;
+  } else {
+    const gap = 8;
+    const imgW = (contentW - gap * 2) / 3;
+    const imgH = imgW / (3 / 2);
+    for (let i = 0; i < 3; i++) {
+      const x = MARGIN + i * (imgW + gap);
+      doc.setDrawColor(184, 192, 204);
+      doc.setFillColor(238, 241, 245);
+      doc.roundedRect(x, y, imgW, imgH, 2, 2, "FD");
+      doc.setFontSize(8);
+      doc.setTextColor(107, 114, 135);
+      doc.text("Photo to be added", x + imgW / 2, y + imgH / 2, { align: "center" });
+    }
+    y += imgH + 10;
   }
 
+  // Subject stats strip
+  y = drawSectionTitle(doc, "Subject property", y);
+  const subjectAsking =
+    payload.availableUnits.find((u) => u.askingRent != null)?.askingRent ?? null;
+  const subjectSqft =
+    payload.availableUnits.find((u) => u.sqft != null)?.sqft ?? null;
+  const subjectDom =
+    payload.pricing.marketStats?.find((m) => m.daysOnMarket != null)?.daysOnMarket ?? null;
+  const statsStrip: Array<[string, string]> = [
+    ["Built", num(payload.property.yearBuilt)],
+    [
+      "Units / stories",
+      `${num(payload.property.unitCount)} / ${num(payload.property.stories)}`,
+    ],
+    ["Bed / bath", `${payload.unitType.beds}/${payload.unitType.baths}`],
+    ["Sq ft", num(subjectSqft)],
+    ["Current asking rent", money(subjectAsking)],
+    ["Days on market", num(subjectDom)],
+  ];
+  const stripH = 36;
+  doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
+  doc.roundedRect(MARGIN, y, contentW, stripH, 2, 2, "F");
+  const colW = contentW / statsStrip.length;
+  statsStrip.forEach(([label, value], i) => {
+    const x = MARGIN + i * colW + 6;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
+    doc.text(label, x, y + 12);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    if (label === "Current asking rent") {
+      doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+    } else {
+      doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+    }
+    doc.text(value, x, y + 26);
+  });
+  y += stripH + 14;
+
+  // Two-column amenities + listings
+  const { inUnit, building } = splitAmenities(payload.property.amenities);
+  const colGap = 18;
+  const halfW = (contentW - colGap) / 2;
+  const leftX = MARGIN;
+  const rightX = MARGIN + halfW + colGap;
+  const colTop = y;
+
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
+  doc.setFontSize(10);
   doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text("Where it is listed", margin, y);
-  y += 12;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
-  doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+  doc.text("In-unit", leftX, colTop);
+  doc.text("Building", rightX, colTop);
+  let leftY = drawBullets(doc, inUnit, leftX, colTop + 14, halfW);
+  let rightY = drawBullets(doc, building, rightX, colTop + 14, halfW);
+
+  rightY += 8;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+  doc.text("Where it is listed", rightX, rightY);
+  rightY += 14;
   const links = Object.entries(payload.property.listingLinks);
   if (!links.length) {
-    doc.text("• No listing links on file", margin, y);
-    y += 12;
+    rightY = drawBullets(doc, ["No listing links on file"], rightX, rightY, halfW);
   } else {
-    for (const [k, v] of links) {
-      const line = doc.splitTextToSize(`• ${k}: ${v}`, contentW);
-      doc.text(line, margin, y);
-      y += line.length * 11 + 2;
-    }
+    rightY = drawBullets(
+      doc,
+      links.map(([k, v]) => `${k}: ${v}`),
+      rightX,
+      rightY,
+      halfW,
+    );
   }
-  y += 8;
+  y = Math.max(leftY, rightY) + 16;
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.text("Unit currently available", margin, y);
-  y += 6;
+  // Available units table — light header like gold
+  y = ensureSpace(doc, y, 80);
+  y = drawSectionTitle(doc, "Unit currently available", y);
   autoTable(doc, {
     startY: y,
-    margin: { left: margin, right: margin },
-    head: [["Unit", "Bed / bath", "Sq ft", "Status", "Asking rent", "$ / sq ft"]],
+    margin: { left: MARGIN, right: MARGIN },
+    head: [["Unit", "Bed / bath", "Sq ft", "Available", "Asking rent", "$ / sq ft"]],
     body:
       payload.availableUnits.length > 0
         ? payload.availableUnits.map((u) => [
             u.unitNumber,
             `${payload.unitType.beds} bd / ${payload.unitType.baths} ba`,
             num(u.sqft),
-            u.status,
+            u.availableDate || (u.status === "available" ? "Now" : u.status),
             money(u.askingRent),
-            u.askingRent != null && u.sqft
-              ? psf(u.askingRent / u.sqft)
-              : "—",
+            u.askingRent != null && u.sqft ? psf(u.askingRent / u.sqft) : "—",
           ])
         : [["—", "—", "—", "—", "—", "—"]],
-    styles: { fontSize: 9, cellPadding: 5 },
+    styles: {
+      fontSize: 9,
+      cellPadding: 5,
+      textColor: [PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b],
+      lineColor: [RULE.r, RULE.g, RULE.b],
+      lineWidth: 0.4,
+    },
     headStyles: {
-      fillColor: [PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b],
-      textColor: 255,
-    },
-    alternateRowStyles: {
       fillColor: [PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b],
+      textColor: [PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b],
+      fontStyle: "bold",
     },
+    theme: "plain",
   });
-  y = (doc.lastAutoTable?.finalY ?? y) + 18;
+  y = (doc.lastAutoTable?.finalY ?? y) + 20;
 
-  // Recommendation block
-  y = ensureSpace(doc, y, 120);
-  doc.setFillColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.roundedRect(margin, y, contentW, 52, 6, 6, "F");
-  doc.setTextColor(PDF_BRAND.gold.r, PDF_BRAND.gold.g, PDF_BRAND.gold.b);
+  // --- Recommendation (beige band) ---
+  y = ensureSpace(doc, y, 100);
+  y = drawSectionTitle(doc, "Our recommendation", y);
+  const recH = 52;
+  doc.setFillColor(BEIGE.r, BEIGE.g, BEIGE.b);
+  doc.roundedRect(MARGIN, y, contentW, recH, 3, 3, "F");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.text("OUR RECOMMENDATION", margin + 12, y + 16);
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(15);
+  doc.setFontSize(16);
+  doc.setTextColor(GOLD_INK.r, GOLD_INK.g, GOLD_INK.b);
   doc.text(
     `${money(payload.pricing.recommendedRentLow)} – ${money(payload.pricing.recommendedRentHigh)} / month`,
-    margin + 12,
-    y + 36,
+    MARGIN + 12,
+    y + 22,
   );
-  y += 66;
-
-  const stats = payload.pricing.stats;
-  const kpis: Array<[string, string]> = [
-    ["Blended average", money(stats.blendedAverageRent)],
-    ["Avg $/sq ft", psf(stats.averagePsf)],
-    ["Comp rent range", `${money(stats.rangeLow)}–${money(stats.rangeHigh)}`],
-    ["Avg days on market", num(stats.averageDaysOnMarket)],
-  ];
-  const kpiW = (contentW - 18) / 4;
-  kpis.forEach(([label, value], i) => {
-    const x = margin + i * (kpiW + 6);
-    doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
-    doc.roundedRect(x, y, kpiW, 44, 4, 4, "F");
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7);
-    doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
-    doc.text(label, x + 6, y + 14);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-    doc.text(value, x + 6, y + 30);
-  });
-  y += 56;
-
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
-  const sourceAvgLine = doc.splitTextToSize(
-    `Source averages — Rentometer ${money(stats.rentometerSetAverage)} · HelloData ${money(stats.hellodataSetAverage)} · MLS ${money(stats.mlsSetAverage)} · Buildings in pricing set ${stats.eligibleGroupedCount}`,
-    contentW,
-  );
-  doc.text(sourceAvgLine, margin, y);
-  y += sourceAvgLine.length * 10 + 6;
+  doc.setFontSize(9);
+  const holdLine =
+    payload.narrative.document?.sections.suggestedActions?.trim() ||
+    payload.narrative.document?.sections.pricingExplanation?.split(".")[0]?.trim() ||
+    "Hold current asking while leads convert; step down only if applications stall.";
+  const holdWrapped = doc.splitTextToSize(holdLine, contentW - 24);
+  doc.text(holdWrapped.slice(0, 2), MARGIN + 12, y + 38);
+  y += recH + 14;
 
-  // Unit-type market averages: selected-comp asking/count/sqft + HelloData DOM only
-  {
-    y = ensureSpace(doc, y, 40);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-    doc.text("Unit-type market averages", margin, y);
-    y += 12;
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-    const helloDom =
-      payload.pricing.marketStats?.find((m) => m.daysOnMarket != null)?.daysOnMarket ??
-      null;
-    const avgLine = `Selected comps: ${helloDom != null ? `${helloDom} days on market (HelloData)` : "— days on market"}${stats.blendedAverageRent != null ? ` · Asking ${money(stats.blendedAverageRent)}` : ""}${` · ${stats.eligibleGroupedCount} listings`}${stats.averagePsf != null ? ` · Avg ${psf(stats.averagePsf)}` : ""}`;
-    const wrappedAvg = doc.splitTextToSize(avgLine, contentW);
-    doc.text(wrappedAvg, margin, y);
-    y += wrappedAvg.length * 11 + 6;
-  }
-
-  // Rent-range chart from actual approved values only
-  y = drawRentRangeChart(doc, payload, margin, contentW, y);
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text("Pricing narrative", margin, y);
-  y += 12;
+  // Narrative
   const narrative = payload.narrative.document
     ? sectionsToPlainText(payload.narrative.document.sections)
     : "Narrative not yet approved.";
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
+  doc.setFontSize(9.5);
   doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
   const narrativeLines = doc.splitTextToSize(narrative, contentW);
   for (const line of narrativeLines) {
     y = ensureSpace(doc, y, 14);
-    doc.text(line, margin, y);
-    y += 11;
-  }
-  y += 14;
-
-  // Methodology
-  y = ensureSpace(doc, y, 80);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text("Pricing methodology", margin, y);
-  y += 12;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-  for (const step of payload.comparables.methodology) {
-    const wrapped = doc.splitTextToSize(`• ${step}`, contentW);
-    y = ensureSpace(doc, y, wrapped.length * 11 + 2);
-    doc.text(wrapped, margin, y);
-    y += wrapped.length * 11 + 2;
+    doc.text(line, MARGIN, y);
+    y += 12;
   }
   y += 10;
 
-  // Comp table
+  // Chart
+  y = drawRentRangeChart(doc, payload, contentW, y);
+
+  // KPI strip
+  const stats = payload.pricing.stats;
+  const kpis: Array<[string, string]> = [
+    [
+      `Blended average rent, ${stats.eligibleGroupedCount} comps`,
+      money(stats.blendedAverageRent),
+    ],
+    ["Average rent per sq ft", psf(stats.averagePsf)],
+    ["Comparable rent range", `${money(stats.rangeLow)}–${money(stats.rangeHigh)}`],
+    ["Subject’s current asking", money(subjectAsking)],
+  ];
+  y = ensureSpace(doc, y, 50);
+  const kpiH = 40;
+  doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
+  doc.roundedRect(MARGIN, y, contentW, kpiH, 2, 2, "F");
+  const kpiW = contentW / 4;
+  kpis.forEach(([label, value], i) => {
+    const x = MARGIN + i * kpiW + 6;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
+    const labelLines = doc.splitTextToSize(label, kpiW - 10);
+    doc.text(labelLines.slice(0, 2), x, y + 12);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+    doc.text(value, x, y + 32);
+  });
+  y += kpiH + 18;
+
+  // Comps table
   y = ensureSpace(doc, y, 80);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text("The comparables side by side", margin, y);
-  y += 6;
+  y = drawSectionTitle(doc, "The comparables side by side", y);
   autoTable(doc, {
     startY: y,
-    margin: { left: margin, right: margin },
-    head: [["Property", "Source", "Match", "Sq ft", "Rent", "$/sf", "Days", "Dist"]],
+    margin: { left: MARGIN, right: MARGIN },
+    head: [["Property", "Source", "Built", "Sq ft", "Rent", "$ / sq ft", "DOM", "Distance"]],
     body:
       payload.comparables.approvedIncluded.length > 0
         ? payload.comparables.approvedIncluded.map((c) => [
             c.name,
             labelSource(c.sourceType),
-            labelMatch(c.matchTier),
+            "—",
             c.sqftMin != null && c.sqftMax != null && c.sqftMin !== c.sqftMax
               ? `${c.sqftMin}–${c.sqftMax}`
               : num(c.sqftMin ?? c.sqftMax),
@@ -465,15 +516,37 @@ export function renderReportPdfWithJsPdf(opts: {
             c.distanceMiles != null ? `${c.distanceMiles} mi` : "—",
           ])
         : [["No approved comparables in the pricing set", "—", "—", "—", "—", "—", "—", "—"]],
-    styles: { fontSize: 8, cellPadding: 4 },
-    headStyles: {
-      fillColor: [PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b],
-      textColor: 255,
+    styles: {
+      fontSize: 8,
+      cellPadding: 4,
+      textColor: [PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b],
+      lineColor: [RULE.r, RULE.g, RULE.b],
+      lineWidth: 0.3,
     },
+    headStyles: {
+      fillColor: [PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b],
+      textColor: [PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b],
+      fontStyle: "bold",
+    },
+    theme: "plain",
   });
-  y = (doc.lastAutoTable?.finalY ?? y) + 16;
+  y = (doc.lastAutoTable?.finalY ?? y) + 12;
 
-  // Comp cards
+  // Methodology
+  y = ensureSpace(doc, y, 60);
+  y = drawSectionTitle(doc, "How we chose comparables", y);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+  for (const step of payload.comparables.methodology) {
+    const wrapped = doc.splitTextToSize(step, contentW);
+    y = ensureSpace(doc, y, wrapped.length * 11 + 4);
+    doc.text(wrapped, MARGIN, y);
+    y += wrapped.length * 11 + 4;
+  }
+  y += 8;
+
+  // Comp cards by tier
   const byTier = {
     strongest: payload.comparables.approvedIncluded.filter((c) => c.matchTier === "strongest"),
     moderate: payload.comparables.approvedIncluded.filter((c) => c.matchTier === "moderate"),
@@ -483,56 +556,126 @@ export function renderReportPdfWithJsPdf(opts: {
     ),
   };
 
-  const renderCards = (title: string, comps: typeof payload.comparables.approvedIncluded) => {
+  const renderTier = (
+    title: string,
+    comps: typeof payload.comparables.approvedIncluded,
+  ) => {
     if (!comps.length) return;
-    y = ensureSpace(doc, y, 40);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(12);
-    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-    doc.text(title, margin, y);
-    y += 14;
-    for (const c of comps) {
-      y = ensureSpace(doc, y, 90);
-      doc.setDrawColor(230, 234, 240);
-      doc.setFillColor(255, 255, 255);
-      doc.roundedRect(margin, y, contentW, 78, 5, 5, "FD");
+    y = ensureSpace(doc, y, 36);
+    y = drawSectionTitle(doc, title === "Strongest matches" ? "Comparable properties" : title, y);
+    if (title === "Strongest matches") {
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(10);
+      doc.setFontSize(11);
       doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-      doc.text(`${c.name}  (${c.matchTier ?? "match"})`, margin + 10, y + 14);
+      doc.text("Strongest matches", MARGIN, y);
+      y += 14;
+    }
+
+    for (const c of comps) {
+      y = ensureSpace(doc, y, 150);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11);
+      doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+      doc.text(c.name, MARGIN, y);
+      doc.setFontSize(8);
+      doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+      doc.text(labelMatch(c.matchTier), pageWidth - MARGIN, y, { align: "right" });
+      y += 12;
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
       doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
-      doc.text(
-        `${c.addressLine1}, ${c.city}, ${c.state} · ${c.distanceMiles ?? "—"} mi · ${c.sourceType}`,
-        margin + 10,
-        y + 28,
-      );
-      doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-      doc.text(
-        `Rent ${money(c.monthlyRent)} · ${psf(c.psf)} · Days on market ${num(c.daysOnMarket)} · Photos: ${c.photoPaths.length ? `${c.photoPaths.length} on file` : "Photo to be added"}`,
-        margin + 10,
-        y + 42,
-      );
-      const note = doc.splitTextToSize(c.notes ?? "", contentW - 20);
-      if (note.length && note[0]) {
-        doc.text(note.slice(0, 2), margin + 10, y + 56);
+      const addr = `${c.addressLine1}, ${c.city}, ${c.state}${c.distanceMiles != null ? ` · ${c.distanceMiles} mi` : ""} · ${labelSource(c.sourceType)}`;
+      doc.text(doc.splitTextToSize(addr, contentW), MARGIN, y);
+      y += 14;
+
+      // Photo placeholders / embeds
+      const compUrls = c.photoPaths
+        .slice(0, 3)
+        .map((p) => photoDataUrls[p])
+        .filter((u): u is string => Boolean(u));
+      const gap = 6;
+      const imgW = (contentW - gap * 2) / 3;
+      const imgH = imgW / (3 / 2);
+      for (let i = 0; i < 3; i++) {
+        const x = MARGIN + i * (imgW + gap);
+        const url = compUrls[i];
+        if (url) {
+          try {
+            const format = url.includes("image/png") ? "PNG" : "JPEG";
+            doc.addImage(url, format, x, y, imgW, imgH);
+          } catch {
+            doc.setFillColor(238, 241, 245);
+            doc.roundedRect(x, y, imgW, imgH, 2, 2, "F");
+          }
+        } else {
+          doc.setDrawColor(184, 192, 204);
+          doc.setFillColor(238, 241, 245);
+          doc.roundedRect(x, y, imgW, imgH, 2, 2, "FD");
+          doc.setFontSize(7);
+          doc.setTextColor(107, 114, 135);
+          doc.text("Photo from live listing to be added", x + imgW / 2, y + imgH / 2, {
+            align: "center",
+          });
+        }
       }
-      y += 88;
+      y += imgH + 10;
+
+      // Mini stats
+      doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
+      doc.roundedRect(MARGIN, y, contentW, 32, 2, 2, "F");
+      const mini: Array<[string, string]> = [
+        ["Bed / bath", `${payload.unitType.beds}/${payload.unitType.baths}`],
+        [
+          "Sq ft",
+          c.sqftMin != null && c.sqftMax != null && c.sqftMin !== c.sqftMax
+            ? `${c.sqftMin}–${c.sqftMax}`
+            : num(c.sqftMin ?? c.sqftMax),
+        ],
+        [
+          "Rent",
+          c.rentMin != null && c.rentMax != null && c.rentMin !== c.rentMax
+            ? `${money(c.rentMin)}–${money(c.rentMax)}`
+            : money(c.monthlyRent),
+        ],
+        ["$ / sq ft", psf(c.psf)],
+        ["Distance", c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"],
+        ["Days on market", num(c.daysOnMarket)],
+      ];
+      const miniW = contentW / mini.length;
+      mini.forEach(([label, value], i) => {
+        const x = MARGIN + i * miniW + 4;
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(6);
+        doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
+        doc.text(label, x, y + 11);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8);
+        doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+        doc.text(value, x, y + 23);
+      });
+      y += 40;
+
+      if (c.notes) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+        const noteLines = doc.splitTextToSize(c.notes, contentW);
+        y = ensureSpace(doc, y, noteLines.length * 11 + 8);
+        doc.text(noteLines, MARGIN, y);
+        y += noteLines.length * 11 + 10;
+      } else {
+        y += 8;
+      }
     }
   };
 
-  renderCards("Comparable properties — Strongest matches", byTier.strongest);
-  renderCards("Moderate matches", byTier.moderate);
-  renderCards("Context only", [...byTier.context, ...byTier.other]);
+  renderTier("Strongest matches", byTier.strongest);
+  renderTier("Moderate matches", byTier.moderate);
+  renderTier("Context only", [...byTier.context, ...byTier.other]);
 
   // Excluded
   y = ensureSpace(doc, y, 60);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text("Reviewed and excluded", margin, y);
-  y += 14;
+  y = drawSectionTitle(doc, "Reviewed and excluded", y);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
@@ -550,33 +693,30 @@ export function renderReportPdfWithJsPdf(opts: {
   for (const line of excludedLines) {
     y = ensureSpace(doc, y, 14);
     const wrapped = doc.splitTextToSize(line, contentW);
-    doc.text(wrapped, margin, y);
+    doc.text(wrapped, MARGIN, y);
     y += wrapped.length * 11 + 2;
   }
 
   // Weekly
   y = ensureSpace(doc, y, 100);
   const latest = payload.weekly.latestWeek;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text(
+  y = drawSectionTitle(
+    doc,
     latest
       ? `Weekly listing update — ${latest.weekStart} – ${latest.weekEnd}`
       : "Weekly listing update",
-    margin,
     y,
   );
-  y += 12;
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
-  doc.text(payload.weekly.scopeNote, margin, y);
-  y += 10;
+  doc.text(payload.weekly.scopeNote, MARGIN, y);
+  y += 12;
+
   if (latest) {
     autoTable(doc, {
       startY: y,
-      margin: { left: margin, right: margin },
+      margin: { left: MARGIN, right: MARGIN },
       head: [["Metric", "This week", "Listing to date"]],
       body: [
         [
@@ -602,38 +742,43 @@ export function renderReportPdfWithJsPdf(opts: {
           "—",
         ],
       ],
-      styles: { fontSize: 8, cellPadding: 4 },
-      headStyles: {
-        fillColor: [PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b],
-        textColor: 255,
+      styles: {
+        fontSize: 8,
+        cellPadding: 4,
+        textColor: [PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b],
+        lineColor: [RULE.r, RULE.g, RULE.b],
+        lineWidth: 0.3,
       },
+      headStyles: {
+        fillColor: [PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b],
+        textColor: [PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b],
+        fontStyle: "bold",
+      },
+      theme: "plain",
     });
     y = (doc.lastAutoTable?.finalY ?? y) + 14;
 
     y = ensureSpace(doc, y, 90);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
-    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-    doc.text("Tours and prospect feedback", margin, y);
-    y += 12;
+    y = drawSectionTitle(doc, "What prospects told us", y);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-    doc.text(
+    const feedback = latest.agent.prospectFeedbackSummary ?? "—";
+    const feedbackLines = doc.splitTextToSize(feedback, contentW);
+    doc.text(feedbackLines, MARGIN, y);
+    y += feedbackLines.length * 11 + 10;
+
+    y = ensureSpace(doc, y, 60);
+    y = drawSectionTitle(doc, "What we are doing this week", y);
+    const actions = [
       `Tours scheduled ${num(latest.agent.toursScheduled)} · completed ${num(latest.agent.toursCompleted)} · applications ${num(latest.agent.applicationsReceived)}`,
-      margin,
-      y,
-    );
-    y += 12;
-    const agentBits = [
-      `Agent weekly comments (not AI): ${latest.agent.weeklyComments ?? "—"}`,
-      `Prospect feedback summary: ${latest.agent.prospectFeedbackSummary ?? "—"}`,
+      `Agent weekly comments: ${latest.agent.weeklyComments ?? "—"}`,
       `Actions planned: ${latest.agent.actionsPlannedNextWeek ?? "—"}`,
     ];
-    for (const bit of agentBits) {
+    for (const bit of actions) {
       y = ensureSpace(doc, y, 20);
       const lines = doc.splitTextToSize(bit, contentW);
-      doc.text(lines, margin, y);
+      doc.text(lines, MARGIN, y);
       y += lines.length * 11 + 4;
     }
   } else {
@@ -644,7 +789,7 @@ export function renderReportPdfWithJsPdf(opts: {
       `No weekly marketing data for this reporting period (${payload.report.periodStart} – ${payload.report.periodEnd}). Figures from other weeks are not shown as current-week performance.`,
       contentW,
     );
-    doc.text(missingWeek, margin, y);
+    doc.text(missingWeek, MARGIN, y);
     y += missingWeek.length * 11 + 8;
   }
 
@@ -653,12 +798,12 @@ export function renderReportPdfWithJsPdf(opts: {
   doc.setFontSize(8);
   doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
   const sources = doc.splitTextToSize(
-    "Sources and footnotes come from reviewed report inputs. Prospect contact details are not included.",
+    "Sources: reviewed Rentometer, HelloData, MLS, Zillow, and Apartments.com inputs for this reporting period. Prospect contact details are not included.",
     contentW,
   );
-  doc.text(sources, margin, y);
+  doc.text(sources, MARGIN, y);
 
-  drawFooters(doc, payload, mode);
+  drawCenteredFooter(doc, payload, mode);
   const arrayBuffer = doc.output("arraybuffer");
   return {
     bytes: new Uint8Array(arrayBuffer),

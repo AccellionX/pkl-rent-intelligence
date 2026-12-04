@@ -89,69 +89,93 @@ export async function GET(request: Request, context: RouteContext) {
         ? Number(unitTypes.find((u) => u.id === focusUnitTypeId)?.beds)
         : null;
 
+    const isCompExtractionKey = (key: string) =>
+      key.startsWith("candidate.") ||
+      key.startsWith("hellodata.comp.") ||
+      key.startsWith("mls.listing.");
+
+    const mapCompExtraction = (e: Record<string, unknown>) => {
+      const nv = (e.normalized_value ?? {}) as CandidateNormalized & {
+        isBlankRow?: boolean;
+        includeAsCompCandidate?: boolean;
+      };
+      const fieldKey = String(e.field_key);
+      const sourceType = fieldKey.startsWith("hellodata.")
+        ? "hellodata"
+        : fieldKey.startsWith("mls.listing.")
+          ? "mls"
+          : "rentometer";
+      const websiteUrl =
+        (typeof nv.websiteUrl === "string" && nv.websiteUrl) ||
+        (typeof nv.listingUrl === "string" && nv.listingUrl) ||
+        null;
+      const { label, missingIdentity } = humanCandidateLabel(nv, fieldKey);
+      const rentInfo = resolveCandidateRent(nv, focusBeds);
+      const beds = resolveCandidateBeds(nv, focusBeds);
+      const sqft = resolveCandidateSqft(nv, focusBeds);
+      const daysOnMarket =
+        typeof nv.daysOnMarket === "number" ? nv.daysOnMarket : null;
+      const isBlankRow =
+        nv.isBlankRow === true || nv.includeAsCompCandidate === false;
+      return {
+        id: String(e.id),
+        kind: "extraction" as const,
+        fieldKey,
+        reviewStatus: String(e.review_status),
+        sourceType,
+        label,
+        missingIdentity,
+        missingRent: rentInfo.missingRent,
+        missingTargetUnitType: rentInfo.missingTargetUnitType,
+        isBlankRow,
+        addressLine1: nv.address?.line1 ?? null,
+        addressRaw: nv.address?.raw ?? null,
+        city: nv.address?.city ?? null,
+        state: nv.address?.state ?? null,
+        postalCode: nv.address?.postalCode ?? null,
+        rent: rentInfo.rent,
+        sqft,
+        beds,
+        daysOnMarket,
+        distanceMiles:
+          typeof nv.distanceMiles === "number" ? nv.distanceMiles : null,
+        mlsNumber: nv.mlsNumber ?? null,
+        websiteUrl,
+      };
+    };
+
     const pendingCandidates = sortPendingCandidatesForReview(
       extractions
-        .filter((e) => {
-          const key = String(e.field_key ?? "");
-          const isComp =
-            key.startsWith("candidate.") ||
-            key.startsWith("hellodata.comp.") ||
-            key.startsWith("mls.listing.");
-          return isComp && e.review_status === "pending";
-        })
-        .map((e) => {
-          const nv = (e.normalized_value ?? {}) as CandidateNormalized & {
-            isBlankRow?: boolean;
-            includeAsCompCandidate?: boolean;
-          };
-          const fieldKey = String(e.field_key);
-          const sourceType = fieldKey.startsWith("hellodata.")
-            ? "hellodata"
-            : fieldKey.startsWith("mls.listing.")
-              ? "mls"
-              : "rentometer";
-          const websiteUrl =
-            (typeof nv.websiteUrl === "string" && nv.websiteUrl) ||
-            (typeof nv.listingUrl === "string" && nv.listingUrl) ||
-            null;
-          const { label, missingIdentity } = humanCandidateLabel(nv, fieldKey);
-          const rentInfo = resolveCandidateRent(nv, focusBeds);
-          const beds = resolveCandidateBeds(nv, focusBeds);
-          const sqft = resolveCandidateSqft(nv, focusBeds);
-          const daysOnMarket =
-            typeof nv.daysOnMarket === "number" ? nv.daysOnMarket : null;
-          const isBlankRow =
-            nv.isBlankRow === true || nv.includeAsCompCandidate === false;
-          return {
-            id: String(e.id),
-            kind: "extraction" as const,
-            fieldKey,
-            reviewStatus: String(e.review_status),
-            sourceType,
-            label,
-            missingIdentity,
-            missingRent: rentInfo.missingRent,
-            missingTargetUnitType: rentInfo.missingTargetUnitType,
-            isBlankRow,
-            addressLine1: nv.address?.line1 ?? null,
-            addressRaw: nv.address?.raw ?? null,
-            city: nv.address?.city ?? null,
-            state: nv.address?.state ?? null,
-            postalCode: nv.address?.postalCode ?? null,
-            rent: rentInfo.rent,
-            sqft,
-            beds,
-            daysOnMarket,
-            distanceMiles:
-              typeof nv.distanceMiles === "number" ? nv.distanceMiles : null,
-            mlsNumber: nv.mlsNumber ?? null,
-            websiteUrl,
-          };
-        })
+        .filter((e) => isCompExtractionKey(String(e.field_key ?? "")) && e.review_status === "pending")
+        .map(mapCompExtraction)
         // Hide empty Rentometer spacer rows and other non-candidates.
         .filter((c) => !c.isBlankRow && !(c.missingIdentity && c.missingRent)),
       focusBeds,
     );
+
+    // Pending Exclude only flips extracted_values.review_status — surface those here too.
+    const excludedExtractions = extractions
+      .filter((e) => isCompExtractionKey(String(e.field_key ?? "")) && e.review_status === "rejected")
+      .map(mapCompExtraction)
+      .filter((c) => !c.isBlankRow && !(c.missingIdentity && c.missingRent))
+      .map((c) => ({
+        id: c.id,
+        kind: "extraction" as const,
+        status: "rejected",
+        matchTier: null as string | null,
+        sourceType: c.sourceType,
+        label: c.label,
+        addressLine1: c.addressLine1,
+        city: c.city,
+        comparablePropertyId: "",
+        rentMin: c.rent,
+        rentMax: c.rent,
+        sqft: c.sqft,
+        daysOnMarket: c.daysOnMarket,
+        distanceMiles: c.distanceMiles,
+        notes: "Excluded during review",
+        hasAvailableData: c.rent != null,
+      }));
 
     // Market metrics (unit-type averages) — separate from listing comps.
     const pendingMarketMetrics = extractions
@@ -242,7 +266,17 @@ export async function GET(request: Request, context: RouteContext) {
     });
 
     const approved = unitRows.filter((u) => u.status === "approved");
-    const rejected = unitRows.filter((u) => u.status === "rejected");
+    const rejectedUnitRows = unitRows.filter((u) => u.status === "rejected");
+    // Dedupe: if a rejected unit-data row already exists, prefer it over the extraction.
+    const rejectedUnitLabels = new Set(
+      rejectedUnitRows.map((u) => u.label.trim().toLowerCase()).filter(Boolean),
+    );
+    const rejected = [
+      ...rejectedUnitRows,
+      ...excludedExtractions.filter(
+        (e) => !rejectedUnitLabels.has(e.label.trim().toLowerCase()),
+      ),
+    ];
 
     const approvedWithRent = approved.filter(
       (u) => u.hasAvailableData !== false && (u.rentMin != null || u.rentMax != null),

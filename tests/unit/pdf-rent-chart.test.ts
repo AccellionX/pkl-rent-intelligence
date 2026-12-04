@@ -169,9 +169,9 @@ describe("PDF rent-range chart", () => {
     expect(bytes.byteLength).toBeGreaterThan(1000);
     expect(pageCount).toBeGreaterThanOrEqual(1);
     const latin = Buffer.from(bytes).toString("latin1");
-    expect(latin).toMatch(/Rent comparison/);
-    expect(latin).toMatch(/Pricing methodology/);
-    expect(latin).toMatch(/Unit-type market averages/);
+    expect(latin).toMatch(/Our recommendation/);
+    expect(latin).toMatch(/How we chose comparables/);
+    expect(latin).toMatch(/recommended asking rent/i);
     expect(latin).toMatch(/48/);
     expect(latin).not.toMatch(/Eligible groups/);
     expect(latin).not.toMatch(/candidate\.row/);
