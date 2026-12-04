@@ -100,7 +100,10 @@ export async function GET(request: Request, context: RouteContext) {
           return isComp && e.review_status === "pending";
         })
         .map((e) => {
-          const nv = (e.normalized_value ?? {}) as CandidateNormalized;
+          const nv = (e.normalized_value ?? {}) as CandidateNormalized & {
+            isBlankRow?: boolean;
+            includeAsCompCandidate?: boolean;
+          };
           const fieldKey = String(e.field_key);
           const sourceType = fieldKey.startsWith("hellodata.")
             ? "hellodata"
@@ -117,6 +120,8 @@ export async function GET(request: Request, context: RouteContext) {
           const sqft = resolveCandidateSqft(nv, focusBeds);
           const daysOnMarket =
             typeof nv.daysOnMarket === "number" ? nv.daysOnMarket : null;
+          const isBlankRow =
+            nv.isBlankRow === true || nv.includeAsCompCandidate === false;
           return {
             id: String(e.id),
             kind: "extraction" as const,
@@ -127,6 +132,7 @@ export async function GET(request: Request, context: RouteContext) {
             missingIdentity,
             missingRent: rentInfo.missingRent,
             missingTargetUnitType: rentInfo.missingTargetUnitType,
+            isBlankRow,
             addressLine1: nv.address?.line1 ?? null,
             addressRaw: nv.address?.raw ?? null,
             city: nv.address?.city ?? null,
@@ -141,7 +147,9 @@ export async function GET(request: Request, context: RouteContext) {
             mlsNumber: nv.mlsNumber ?? null,
             websiteUrl,
           };
-        }),
+        })
+        // Hide empty Rentometer spacer rows and other non-candidates.
+        .filter((c) => !c.isBlankRow && !(c.missingIdentity && c.missingRent)),
       focusBeds,
     );
 
@@ -250,7 +258,18 @@ export async function GET(request: Request, context: RouteContext) {
       .filter((n): n is number => n != null && Number.isFinite(n) && n > 0);
     const mean = (vals: number[]) =>
       vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+    const marketMatchesFocus = (label: string) => {
+      if (focusBeds == null) return true;
+      if (focusBeds === 0) return /studio/i.test(label);
+      return new RegExp(`\\b${focusBeds}\\s*BR`, "i").test(label);
+    };
     const helloDom =
+      acceptedMarketMetrics.find(
+        (m) => m.daysOnMarket != null && marketMatchesFocus(m.unitTypeLabel),
+      )?.daysOnMarket ??
+      pendingMarketMetrics.find(
+        (m) => m.daysOnMarket != null && marketMatchesFocus(m.unitTypeLabel),
+      )?.daysOnMarket ??
       acceptedMarketMetrics.find((m) => m.daysOnMarket != null)?.daysOnMarket ??
       pendingMarketMetrics.find((m) => m.daysOnMarket != null)?.daysOnMarket ??
       null;

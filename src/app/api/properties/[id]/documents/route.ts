@@ -26,7 +26,7 @@ export async function GET(_request: Request, context: RouteContext) {
     const { data: documents, error } = await supabase
       .from("source_documents")
       .select(
-        "id, original_filename, source_type, property_id, unit_type_id, report_run_id, created_at, parse_status, parse_error, summary_metrics, byte_size, storage_path",
+        "id, original_filename, source_type, property_id, unit_type_id, report_run_id, created_at, parse_status, parse_error, warnings, summary_metrics, byte_size, storage_path",
       )
       .eq("property_id", propertyId)
       .is("superseded_by", null)
@@ -41,20 +41,55 @@ export async function GET(_request: Request, context: RouteContext) {
       docIds.length > 0
         ? await supabase
             .from("extracted_values")
-            .select("id, source_document_id, field_key, review_status")
+            .select("id, source_document_id, field_key, review_status, normalized_value")
             .in("source_document_id", docIds)
         : { data: [] as Array<{
             id: string;
             source_document_id: string;
             field_key: string;
             review_status: string;
+            normalized_value: Record<string, unknown> | null;
           }> };
+
+    const isReviewableExtraction = (row: {
+      field_key: string;
+      normalized_value: Record<string, unknown> | null;
+    }) => {
+      const nv = (row.normalized_value ?? {}) as {
+        isBlankRow?: boolean;
+        includeAsCompCandidate?: boolean;
+        name?: string | null;
+        mlsNumber?: string | null;
+        rent?: number | null;
+        address?: { line1?: string | null; raw?: string | null } | null;
+      };
+      // Keep document-center counters aligned with comparable review (hide blank spacers).
+      if (isComparableCandidateFieldKey(row.field_key)) {
+        if (nv.isBlankRow === true || nv.includeAsCompCandidate === false) {
+          return false;
+        }
+        const missingIdentity = !(
+          nv.address?.line1 ||
+          nv.address?.raw ||
+          nv.name ||
+          nv.mlsNumber
+        );
+        const missingRent = nv.rent == null;
+        if (missingIdentity && missingRent) return false;
+      }
+      return true;
+    };
 
     const byDoc = new Map<
       string,
-      Array<{ field_key: string; review_status: string }>
+      Array<{
+        field_key: string;
+        review_status: string;
+        normalized_value: Record<string, unknown> | null;
+      }>
     >();
     for (const row of extractions ?? []) {
+      if (!isReviewableExtraction(row)) continue;
       const list = byDoc.get(row.source_document_id) ?? [];
       list.push(row);
       byDoc.set(row.source_document_id, list);
@@ -86,6 +121,7 @@ export async function GET(_request: Request, context: RouteContext) {
           remainingReviewCount,
         }),
         parseError: doc.parse_error,
+        warnings: Array.isArray(doc.warnings) ? doc.warnings : [],
         extractedRowCount: rows.length,
         remainingReviewCount,
         comparablePendingCount: comparablePending,

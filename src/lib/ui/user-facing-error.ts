@@ -73,6 +73,11 @@ const TECHNICAL_PATTERNS: Array<{ re: RegExp; message: string }> = [
     message: "Network problem. Check your connection and try again.",
   },
   {
+    re: /image_only_pdf|image-only PDF|no extractable text|scanned PDF|OCR required/i,
+    message:
+      "This PDF looks like a scanned image with no selectable text. Export or save it as a text-based PDF and upload again.",
+  },
+  {
     re: /No Google Drive folder|Assign a Google Drive folder|folder assigned to this property/i,
     message: "Choose a Google Drive folder for this property first.",
   },

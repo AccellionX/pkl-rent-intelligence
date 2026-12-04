@@ -460,10 +460,14 @@ export async function persistMlsParse(opts: {
     }
   }
 
+  const imageOnlyWarning = parse.warnings.find((w) => w.code === "image_only_pdf");
   await opts.supabase
     .from("source_documents")
     .update({
-      parse_status: "needs_review",
+      parse_status: imageOnlyWarning ? "failed" : "needs_review",
+      parse_error: imageOnlyWarning
+        ? "This PDF looks like a scanned image with no selectable text. Export or save it as a text-based PDF and upload again."
+        : null,
       warnings: [...parse.warnings, ...parse.listings.flatMap((l) => l.flags)] as unknown as Json,
       summary_metrics: {
         dialect: parse.dialect,

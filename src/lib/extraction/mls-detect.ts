@@ -1,7 +1,8 @@
-import type { MlsDialect } from "./mls-types";
+import type { MlsDialect, MlsParseResult } from "./mls-types";
+import { MLS_RI_PARSER_VERSION } from "./mls-types";
 import { parseCtMlsPdfBuffer } from "./mls-ct-pdf";
 import { parseRiMlsPdfBuffer } from "./mls-ri-pdf";
-import type { MlsParseResult } from "./mls-types";
+import { assessExtractedPdfText } from "./pdf-text-quality";
 import { extractText, getDocumentProxy } from "unpdf";
 
 export function detectMlsDialectFromText(text: string): MlsDialect {
@@ -36,10 +37,42 @@ export async function parseMlsPdfBuffer(opts: {
   bytes: Uint8Array;
   dialectHint?: "mls_ri_pdf" | "mls_ct_pdf" | null;
 }): Promise<MlsParseResult> {
+  const pdf = await getDocumentProxy(opts.bytes.slice());
+  const { text } = await extractText(pdf, { mergePages: true });
+  const joined = Array.isArray(text) ? text.join("\n") : String(text ?? "");
+  const quality = assessExtractedPdfText(joined);
+  if (!quality.usable) {
+    let dialect: MlsDialect = "unknown";
+    if (opts.dialectHint === "mls_ri_pdf") dialect = "ri_statewide";
+    else if (opts.dialectHint === "mls_ct_pdf") dialect = "ct_connectmls";
+    return {
+      dialect,
+      parserVersion: MLS_RI_PARSER_VERSION,
+      pageCount: pdf.numPages ?? 0,
+      summary: {
+        dialect,
+        reportDate: null,
+        preparedBy: null,
+        activeCount: null,
+        averageListRent: null,
+        notes: [],
+      },
+      listings: [],
+      warnings: [
+        {
+          code: "image_only_pdf",
+          message:
+            "This MLS PDF looks like a scanned or image-only export with almost no readable text. Re-export a text-based MLS CMA PDF and upload again.",
+        },
+      ],
+      dedupedMlsNumbers: [],
+    };
+  }
+
   let dialect: MlsDialect = "unknown";
   if (opts.dialectHint === "mls_ri_pdf") dialect = "ri_statewide";
   else if (opts.dialectHint === "mls_ct_pdf") dialect = "ct_connectmls";
-  else dialect = await detectMlsDialectFromPdf(opts.bytes);
+  else dialect = detectMlsDialectFromText(joined);
 
   if (dialect === "ct_connectmls") {
     return parseCtMlsPdfBuffer(opts);

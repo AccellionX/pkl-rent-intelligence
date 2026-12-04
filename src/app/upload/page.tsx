@@ -141,6 +141,7 @@ function UploadContent() {
       primaryReviewLabel: string;
       reviewHref: string;
       parseStatus: string;
+      parseError?: string | null;
       unitTypeId?: string | null;
       reportRunId?: string | null;
     }>
@@ -523,7 +524,13 @@ function UploadContent() {
       }
 
       if (!opts?.silentToast) {
-        if (isZillow && zillowUnmatched) {
+        const imageOnly = parseWarnings.some((w) => w.code === "image_only_pdf");
+        if (imageOnly) {
+          toast.message(`${slotLabel} uploaded — needs a text PDF`, {
+            description:
+              "This file looks like a scanned or image-only export with no readable text. Re-export as a text-based PDF and upload again.",
+          });
+        } else if (isZillow && zillowUnmatched) {
           toast.message(`${slotLabel} uploaded — property match needs attention`, {
             description:
               "The file was saved, but weekly Zillow figures may be missing until the property name matches this building (or its marketing name).",
@@ -1656,6 +1663,9 @@ function UploadContent() {
                             <div className="mt-1 text-xs text-ink-muted">
                               Review in: {doc.primaryReviewLabel}
                             </div>
+                          ) : null}
+                          {doc.parseError ? (
+                            <div className="mt-1 text-xs text-rose-700">{doc.parseError}</div>
                           ) : null}
                         </div>
                         <Badge

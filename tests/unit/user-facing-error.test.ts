@@ -33,6 +33,12 @@ describe("toUserFacingError", () => {
     expect(toUserFacingError("RLS policy violation")).toMatch(/permission/i);
   });
 
+  it("maps image-only PDF parse failures to a text re-export message", () => {
+    const msg = toUserFacingError("image_only_pdf: scanned PDF with no extractable text");
+    expect(msg).toMatch(/text-based PDF|scanned image/i);
+    expect(msg).not.toMatch(/image_only_pdf|OCR|Supabase/i);
+  });
+
   it("strips UUIDs from otherwise usable messages", () => {
     const msg = toUserFacingError(
       "Property 550e8400-e29b-41d4-a716-446655440000 was not found",

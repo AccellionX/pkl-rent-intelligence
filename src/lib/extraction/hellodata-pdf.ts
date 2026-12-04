@@ -11,6 +11,7 @@ import type {
   HelloDataParseResult,
   HelloDataUnitTypeObservation,
 } from "./hellodata-types";
+import { assessExtractedPdfText } from "./pdf-text-quality";
 import type { ExtractionWarning } from "./types";
 
 function bedsFromLabel(label: string): number | null {
@@ -499,6 +500,34 @@ export async function parseHelloDataPdfBuffer(opts: {
   const pdf = await getDocumentProxy(opts.bytes);
   const { text } = await extractText(pdf, { mergePages: true });
   const joined = Array.isArray(text) ? text.join("\n") : String(text ?? "");
+  const quality = assessExtractedPdfText(joined);
+  if (!quality.usable) {
+    return {
+      kind: "hellodata_pdf",
+      sourceType: "hellodata_pdf",
+      reportDate: null,
+      dateRange: null,
+      subjectName: null,
+      subjectAddress: null,
+      documentListingLinks: {
+        all: [],
+        zillow: null,
+        apartments: null,
+        websites: [],
+      },
+      buildings: [],
+      comparableBuildings: [],
+      marketMetrics: [],
+      warnings: [
+        {
+          code: "image_only_pdf",
+          message:
+            "This HelloData PDF looks like a scanned or image-only export with almost no readable text. Re-export from HelloData as a text PDF (not a screenshot/print image) and upload again.",
+        },
+      ],
+      textExcerpt: joined.slice(0, 2000),
+    };
+  }
   const parsed = parseHelloDataPdfText(joined);
   const annotLinks = await extractPdfAnnotationUrls(pdf);
   const merged = extractListingUrlsFromText(

@@ -25,7 +25,8 @@ export type ExtractionWarningCode =
   | "apartments_property_name_inferred"
   | "apartments_tours_missing"
   | "apartments_applications_missing"
-  | "apartments_period_unparsed";
+  | "apartments_period_unparsed"
+  | "image_only_pdf";
 
 export interface ExtractionWarning {
   code: ExtractionWarningCode;
