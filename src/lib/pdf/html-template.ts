@@ -24,10 +24,28 @@ function croppedImg(src: string, crop: CropMeta, alt: string): string {
   return `<div class="crop-frame"><img src="${src}" alt="${escapeHtml(alt)}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%;width:${width.toFixed(2)}%;height:${height.toFixed(2)}%" /></div>`;
 }
 
+function splitAmenities(amenities: string[]): { inUnit: string[]; building: string[] } {
+  const inUnit: string[] = [];
+  const building: string[] = [];
+  for (const raw of amenities) {
+    const a = raw.trim();
+    if (!a) continue;
+    if (
+      /washer|dryer|dishwasher|appliances|air conditioning|central air|flooring|kitchen|bath|balcony|patio|closet|heat|granite|cabinet|refrigerator|range|hookup/i.test(
+        a,
+      )
+    ) {
+      inUnit.push(a);
+    } else {
+      building.push(a);
+    }
+  }
+  return { inUnit, building };
+}
+
 /**
- * Server-side HTML for Playwright / Railway worker rendering.
+ * Server-side HTML twin of the 855 gold Letter layout (Playwright path).
  * Uses only assembly payload values — no independent calculations.
- * Escapes all user/AI text; only allows http(s) listing links.
  */
 export function buildReportHtml(opts: {
   payload: CanonicalReportPayload;
@@ -46,11 +64,23 @@ export function buildReportHtml(opts: {
     : "Narrative not yet approved.";
 
   const photoRecords = payload.property.photos ?? [];
-  const subjectPhotoRecord = photoRecords.find((p) => !p.comparablePropertyId);
-  const subjectPhoto =
-    subjectPhotoRecord && photos[subjectPhotoRecord.storagePath]
-      ? croppedImg(photos[subjectPhotoRecord.storagePath]!, subjectPhotoRecord.crop, "Subject")
-      : `<div class="photo-placeholder">Photo to be added</div>`;
+  const subjectPaths = (
+    photoRecords.filter((p) => !p.comparablePropertyId).length
+      ? photoRecords
+          .filter((p) => !p.comparablePropertyId)
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((p) => p.storagePath)
+      : payload.property.photoPaths
+  ).slice(0, 3);
+
+  const subjectPhotosHtml = Array.from({ length: 3 }, (_, i) => {
+    const path = subjectPaths[i];
+    const record = photoRecords.find((p) => p.storagePath === path);
+    if (path && photos[path]) {
+      return croppedImg(photos[path]!, record?.crop ?? null, "Subject");
+    }
+    return `<div class="photo-placeholder">Photo to be added</div>`;
+  }).join("");
 
   const unitsRows = payload.availableUnits
     .map((u) => {
@@ -62,7 +92,7 @@ export function buildReportHtml(opts: {
         <td>${escapeHtml(u.unitNumber)}</td>
         <td>${payload.unitType.beds} bd / ${payload.unitType.baths} ba</td>
         <td>${num(u.sqft)}</td>
-        <td>${escapeHtml(u.status)}</td>
+        <td>${escapeHtml(u.availableDate || (u.status === "available" ? "Now" : u.status))}</td>
         <td>${money(u.askingRent)}</td>
         <td>${unitPsf}</td>
       </tr>`;
@@ -106,16 +136,17 @@ export function buildReportHtml(opts: {
   );
   const compCards = payload.comparables.approvedIncluded
     .map((c) => {
-      const imgs = (c.photoPaths.length ? c.photoPaths : ["__missing__"])
-        .slice(0, 3)
-        .map((p) =>
-          p !== "__missing__" && photos[p]
-            ? croppedImg(photos[p]!, cropByPath.get(p) ?? null, "")
-            : `<div class="photo-placeholder">Photo to be added</div>`,
-        )
-        .join("");
+      const imgs = Array.from({ length: 3 }, (_, i) => {
+        const p = c.photoPaths[i];
+        return p && photos[p]
+          ? croppedImg(photos[p]!, cropByPath.get(p) ?? null, "")
+          : `<div class="photo-placeholder">Photo from live listing to be added</div>`;
+      }).join("");
       return `<article class="comp-card avoid-break">
-        <h3>${escapeHtml(c.name)} <span class="tier">${escapeHtml(c.matchTier ?? "")}</span></h3>
+        <div class="comp-head">
+          <h3>${escapeHtml(c.name)}</h3>
+          <span class="tier">${escapeHtml(c.matchTier ?? "")}</span>
+        </div>
         <p class="meta">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)} · ${c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"} · ${escapeHtml(c.sourceType)}</p>
         <div class="photo-row">${imgs}</div>
         <dl>
@@ -123,7 +154,7 @@ export function buildReportHtml(opts: {
           <div><dt>$ / sq ft</dt><dd>${psf(c.psf)}</dd></div>
           <div><dt>DOM</dt><dd>${num(c.daysOnMarket)}</dd></div>
         </dl>
-        <p>${escapeHtml(c.notes ?? "No notes.")}</p>
+        <p>${escapeHtml(c.notes ?? "")}</p>
       </article>`;
     })
     .join("");
@@ -156,15 +187,26 @@ export function buildReportHtml(opts: {
             <tr><td>Apartments.com tours / apps</td><td colspan="2">${num(latest.apartments.tours)} / ${num(latest.apartments.applications)}</td></tr>
           </tbody>
         </table>
-        <h3>Tours and prospect feedback</h3>
+        <h3>What prospects told us</h3>
+        <p>${escapeHtml(latest.agent.prospectFeedbackSummary ?? "—")}</p>
+        <h3>What we are doing this week</h3>
         <p>Tours scheduled ${num(latest.agent.toursScheduled)} · completed ${num(latest.agent.toursCompleted)} · applications ${num(latest.agent.applicationsReceived)}</p>
-        <p><strong>Agent weekly comments (not AI):</strong> ${escapeHtml(latest.agent.weeklyComments ?? "—")}</p>
-        <p><strong>Prospect feedback summary:</strong> ${escapeHtml(latest.agent.prospectFeedbackSummary ?? "—")}</p>
+        <p><strong>Agent weekly comments:</strong> ${escapeHtml(latest.agent.weeklyComments ?? "—")}</p>
         <p><strong>Actions planned:</strong> ${escapeHtml(latest.agent.actionsPlannedNextWeek ?? "—")}</p>
       </section>`
-    : `<section><h2>Weekly listing update</h2><p>No weekly metrics uploaded.</p></section>`;
+    : `<section><h2>Weekly listing update</h2><p>No weekly metrics uploaded for this reporting period.</p></section>`;
 
   const stats = payload.pricing.stats;
+  const subjectAsking =
+    payload.availableUnits.find((u) => u.askingRent != null)?.askingRent ?? null;
+  const subjectSqft =
+    payload.availableUnits.find((u) => u.sqft != null)?.sqft ?? null;
+  const subjectDom =
+    payload.pricing.marketStats?.find((m) => m.daysOnMarket != null)?.daysOnMarket ?? null;
+  const { inUnit, building } = splitAmenities(payload.property.amenities);
+  const holdLine =
+    payload.narrative.document?.sections.suggestedActions?.trim() ||
+    "Hold current asking while leads convert; step down only if applications stall.";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -172,75 +214,94 @@ export function buildReportHtml(opts: {
 <meta charset="utf-8" />
 <title>${escapeHtml(payload.report.title)}</title>
 <style>
-  @page { size: letter; margin: 0.6in; }
-  body { font-family: Helvetica, Arial, sans-serif; color: rgb(${PDF_BRAND.ink.r},${PDF_BRAND.ink.g},${PDF_BRAND.ink.b}); font-size: 10.5pt; }
-  .header { background: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); color: white; padding: 18px 24px; }
-  .header .gold { color: rgb(${PDF_BRAND.gold.r},${PDF_BRAND.gold.g},${PDF_BRAND.gold.b}); font-size: 10pt; font-weight: 700; letter-spacing: 0.04em; }
-  .gold-rule { height: 3px; background: rgb(${PDF_BRAND.gold.r},${PDF_BRAND.gold.g},${PDF_BRAND.gold.b}); }
+  @page { size: letter; margin: 0.55in; }
+  body { font-family: Helvetica, Arial, sans-serif; color: rgb(${PDF_BRAND.ink.r},${PDF_BRAND.ink.g},${PDF_BRAND.ink.b}); font-size: 10.5pt; margin: 0; }
   .draft-banner { background: #fff3cd; color: #7a5b00; padding: 8px 16px; font-weight: 700; text-align: center; border-bottom: 1px solid #e0c35a; }
-  main { padding: 20px 24px 40px; }
-  h1 { font-size: 18pt; margin: 0 0 4px; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); }
-  h2 { font-size: 13pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); margin-top: 22px; page-break-after: avoid; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
+  .top h1 { font-size: 22pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); margin: 0; }
+  .company { font-size: 8pt; font-weight: 700; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); letter-spacing: .04em; }
+  .subtitle { font-size: 13pt; font-weight: 700; margin: 4px 0; }
+  .meta { color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); font-size: 9pt; }
+  h2 { font-size: 13pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); margin: 18px 0 8px; page-break-after: avoid; }
   h3 { font-size: 11pt; margin: 12px 0 6px; page-break-after: avoid; }
-  .rec { background: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); color: white; padding: 14px 16px; border-radius: 8px; }
-  .rec .label { color: rgb(${PDF_BRAND.gold.r},${PDF_BRAND.gold.g},${PDF_BRAND.gold.b}); font-size: 9pt; font-weight: 700; }
-  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0; }
-  .kpi { background: rgb(${PDF_BRAND.surface.r},${PDF_BRAND.surface.g},${PDF_BRAND.surface.b}); padding: 10px; border-radius: 6px; }
-  .kpi span { display: block; font-size: 8pt; color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); }
-  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 9pt; }
-  th { background: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); color: white; text-align: left; padding: 6px; }
-  td { padding: 6px; border-bottom: 1px solid #e6eaf0; }
-  .photo-placeholder { background: #eef1f5; border: 1px dashed #b8c0cc; color: #6b7287; min-height: 72px; display: flex; align-items: center; justify-content: center; font-size: 9pt; }
-  .photo-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
-  .photo-row img, .subject img { width: 100%; height: 90px; object-fit: cover; }
-  .crop-frame { position: relative; overflow: hidden; aspect-ratio: 3 / 2; width: 100%; height: 90px; background: #eef1f5; }
+  .photo-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+  .photo-row img, .crop-frame { width: 100%; height: 110px; object-fit: cover; }
+  .crop-frame { position: relative; overflow: hidden; aspect-ratio: 3 / 2; background: #eef1f5; }
   .crop-frame img { position: absolute; max-width: none; object-fit: fill; }
-  .comp-card { border: 1px solid #e6eaf0; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+  .photo-placeholder { background: #eef1f5; border: 1px dashed #b8c0cc; color: #6b7287; min-height: 110px; display: flex; align-items: center; justify-content: center; font-size: 9pt; }
+  .stats-strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; background: rgb(${PDF_BRAND.surface.r},${PDF_BRAND.surface.g},${PDF_BRAND.surface.b}); padding: 10px; border-radius: 4px; }
+  .stats-strip span { display: block; font-size: 7pt; color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); }
+  .stats-strip strong { font-size: 10pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 12px; }
+  .rec { background: #f5ecd6; padding: 14px 16px; border-radius: 4px; margin: 8px 0 12px; }
+  .rec .range { font-size: 16pt; font-weight: 700; color: #8c691c; }
+  .rec .hold { font-size: 9pt; color: #8c691c; margin-top: 4px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0; background: rgb(${PDF_BRAND.surface.r},${PDF_BRAND.surface.g},${PDF_BRAND.surface.b}); padding: 10px; border-radius: 4px; }
+  .kpi span { display: block; font-size: 7pt; color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 9pt; }
+  th { background: rgb(${PDF_BRAND.surface.r},${PDF_BRAND.surface.g},${PDF_BRAND.surface.b}); color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); text-align: left; padding: 6px; border-bottom: 1px solid #d2d8e0; }
+  td { padding: 6px; border-bottom: 1px solid #e6eaf0; }
+  .comp-card { border-bottom: 1px solid #e6eaf0; padding: 10px 0 14px; margin-bottom: 8px; }
+  .comp-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .tier { font-size: 9pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); font-weight: 700; }
   .avoid-break { break-inside: avoid; page-break-inside: avoid; }
-  .tier { font-size: 9pt; color: rgb(${PDF_BRAND.gold.r},${PDF_BRAND.gold.g},${PDF_BRAND.gold.b}); }
   .note { color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); font-size: 9pt; }
-  footer { position: running(footer); font-size: 8pt; color: #8a93a3; }
+  footer.page-foot { margin-top: 24px; padding-top: 8px; border-top: 1px solid #d2d8e0; text-align: center; font-size: 8pt; color: #8a93a3; }
 </style>
 </head>
 <body>
 ${draftBanner}
-<div class="header">
-  <div class="gold">${escapeHtml(PDF_BRAND.company.toUpperCase())}</div>
-  <div style="font-size:16pt;font-weight:700;margin-top:4px;">Rental Pricing Analysis</div>
-  <div style="font-size:9pt;opacity:.85;margin-top:4px;">${escapeHtml(payload.property.name)} — ${escapeHtml(payload.unitType.label)} · ${escapeHtml(payload.report.periodStart)} – ${escapeHtml(payload.report.periodEnd)} · Prepared by ${escapeHtml(payload.report.preparedBy ?? PDF_BRAND.company)}</div>
-</div>
-<div class="gold-rule"></div>
 <main>
-  <h1>${escapeHtml(payload.property.name)}</h1>
-  <p class="note">${escapeHtml(payload.property.addressLine1)}, ${escapeHtml(payload.property.city)}, ${escapeHtml(payload.property.state)} ${escapeHtml(payload.property.postalCode)}</p>
-  <div class="subject avoid-break">${subjectPhoto}</div>
-  <h2>Subject property</h2>
-  <p>Built ${num(payload.property.yearBuilt)} · Units/stories ${num(payload.property.unitCount)} / ${num(payload.property.stories)} · ${payload.unitType.beds} / ${payload.unitType.baths}</p>
-  <p><strong>Amenities:</strong> ${payload.property.amenities.map(escapeHtml).join(" · ") || "—"}</p>
-  <h3>Where it is listed</h3>
-  <ul>${listingLinks || "<li>No listing links on file</li>"}</ul>
-  <h2>Unit currently available</h2>
-  <table><thead><tr><th>Unit</th><th>Bed / bath</th><th>Sq ft</th><th>Status</th><th>Asking rent</th><th>$ / sq ft</th></tr></thead><tbody>${unitsRows || "<tr><td colspan=6>No available units</td></tr>"}</tbody></table>
+  <div class="top">
+    <h1>Rental Pricing Analysis</h1>
+    <div class="company">${escapeHtml(PDF_BRAND.company.toUpperCase())}</div>
+  </div>
+  <div class="subtitle">${escapeHtml(payload.property.name)} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath</div>
+  <p class="meta">${escapeHtml(payload.property.addressLine1)}, ${escapeHtml(payload.property.city)}, ${escapeHtml(payload.property.state)} ${escapeHtml(payload.property.postalCode)} · Prepared by ${escapeHtml(payload.report.preparedBy ?? PDF_BRAND.company)} · ${escapeHtml(payload.report.periodStart)} – ${escapeHtml(payload.report.periodEnd)}</p>
 
-  <section class="avoid-break">
-    <div class="rec">
-      <div class="label">OUR RECOMMENDATION</div>
-      <div style="font-size:18pt;font-weight:700;margin-top:6px;">${money(payload.pricing.recommendedRentLow)} – ${money(payload.pricing.recommendedRentHigh)} / month</div>
+  <div class="photo-row">${subjectPhotosHtml}</div>
+
+  <h2>Subject property</h2>
+  <div class="stats-strip">
+    <div><span>Built</span><strong>${num(payload.property.yearBuilt)}</strong></div>
+    <div><span>Units / stories</span><strong>${num(payload.property.unitCount)} / ${num(payload.property.stories)}</strong></div>
+    <div><span>Bed / bath</span><strong>${payload.unitType.beds}/${payload.unitType.baths}</strong></div>
+    <div><span>Sq ft</span><strong>${num(subjectSqft)}</strong></div>
+    <div><span>Current asking rent</span><strong>${money(subjectAsking)}</strong></div>
+    <div><span>Days on market</span><strong>${num(subjectDom)}</strong></div>
+  </div>
+  <div class="two-col">
+    <div>
+      <h3>In-unit</h3>
+      <ul>${(inUnit.length ? inUnit : ["—"]).map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>
     </div>
-    <div class="kpis">
-      <div class="kpi"><span>Blended average</span><strong>${money(stats.blendedAverageRent)}</strong></div>
-      <div class="kpi"><span>Avg $/sq ft</span><strong>${psf(stats.averagePsf)}</strong></div>
-      <div class="kpi"><span>Comp rent range</span><strong>${money(stats.rangeLow)}–${money(stats.rangeHigh)}</strong></div>
-      <div class="kpi"><span>Avg DOM</span><strong>${num(stats.averageDaysOnMarket)}</strong></div>
+    <div>
+      <h3>Building</h3>
+      <ul>${(building.length ? building : ["—"]).map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>
+      <h3>Where it is listed</h3>
+      <ul>${listingLinks || "<li>No listing links on file</li>"}</ul>
     </div>
-    <p class="note">Source-set averages — Rentometer ${money(stats.rentometerSetAverage)} · HelloData ${money(stats.hellodataSetAverage)} · MLS ${money(stats.mlsSetAverage)}. Eligible grouped comps: ${stats.eligibleGroupedCount}.</p>
-    <h2>Pricing narrative</h2>
-    <p>${escapeHtml(narrative)}</p>
-  </section>
+  </div>
+
+  <h2>Unit currently available</h2>
+  <table><thead><tr><th>Unit</th><th>Bed / bath</th><th>Sq ft</th><th>Available</th><th>Asking rent</th><th>$ / sq ft</th></tr></thead><tbody>${unitsRows || "<tr><td colspan=6>No available units</td></tr>"}</tbody></table>
+
+  <h2>Our recommendation</h2>
+  <div class="rec avoid-break">
+    <div class="range">${money(payload.pricing.recommendedRentLow)} – ${money(payload.pricing.recommendedRentHigh)} / month</div>
+    <div class="hold">${escapeHtml(holdLine)}</div>
+  </div>
+  <p>${escapeHtml(narrative)}</p>
+  <div class="kpis">
+    <div class="kpi"><span>Blended average rent, ${stats.eligibleGroupedCount} comps</span><strong>${money(stats.blendedAverageRent)}</strong></div>
+    <div class="kpi"><span>Average rent per sq ft</span><strong>${psf(stats.averagePsf)}</strong></div>
+    <div class="kpi"><span>Comparable rent range</span><strong>${money(stats.rangeLow)}–${money(stats.rangeHigh)}</strong></div>
+    <div class="kpi"><span>Subject’s current asking</span><strong>${money(subjectAsking)}</strong></div>
+  </div>
 
   <h2>The comparables side by side</h2>
   <table><thead><tr><th>Property</th><th>Source</th><th>Match</th><th>Sq ft</th><th>Rent</th><th>$/sf</th><th>DOM</th><th>Dist</th></tr></thead><tbody>${compsTable || "<tr><td colspan=8>No eligible approved comps</td></tr>"}</tbody></table>
-  <h3>Methodology</h3>
+  <h3>How we chose comparables</h3>
   <ul>${payload.comparables.methodology.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>
 
   <h2>Comparable properties</h2>
@@ -251,7 +312,8 @@ ${draftBanner}
 
   ${weeklyBlock}
 
-  <p class="note">Sources and footnotes come from reviewed report inputs. Prospect contact details are not included.</p>
+  <p class="note">Sources: reviewed Rentometer, HelloData, MLS, Zillow, and Apartments.com inputs for this reporting period. Prospect contact details are not included.</p>
+  <footer class="page-foot">${escapeHtml(payload.property.name)} · ${escapeHtml(payload.unitType.label)} Rental Pricing Analysis · ${escapeHtml(PDF_BRAND.company)}</footer>
 </main>
 </body>
 </html>`;

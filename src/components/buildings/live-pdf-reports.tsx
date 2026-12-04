@@ -426,6 +426,21 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
       setMessage(null);
       const idempotencyKey = newIdempotencyKey();
       try {
+        // Lock a fresh snapshot first so layout/photo changes are included.
+        const snapRes = await fetch(`/api/reports/${reportId}/snapshot`, {
+          method: "POST",
+          headers: idempotentHeaders(newIdempotencyKey()),
+        });
+        const snapJson = await snapRes.json();
+        if (!snapRes.ok) {
+          throw new Error(
+            apiErrorMessage(
+              snapJson,
+              "Lock a snapshot after approving the narrative, then store the final PDF.",
+            ),
+          );
+        }
+
         const res = await fetch(`/api/reports/${reportId}/pdf/finalize`, {
           method: "POST",
           headers: {
@@ -433,6 +448,7 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
             "content-type": "application/json",
           },
           body: JSON.stringify({
+            forceRegenerate: true,
             acknowledgedWarningKeys: [
               ...(ackMissingWeekly ? ["missing_weekly"] : []),
               ...(ackDeferPending ? ["defer_pending_comps"] : []),
@@ -458,7 +474,11 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
         );
         toast.success("Final PDF ready");
         try {
-          await downloadStoredPdf(reportId);
+          if (json.data.pdfBase64 && json.data.filename) {
+            downloadBase64Pdf(json.data.pdfBase64, json.data.filename);
+          } else {
+            await downloadStoredPdf(reportId);
+          }
           setMessage(
             json.data.pageCount != null
               ? `Final PDF downloaded (version ${json.data.version}, ${json.data.pageCount} pages).`

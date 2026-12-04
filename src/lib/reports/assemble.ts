@@ -214,11 +214,13 @@ export async function assembleReportPayload(
     }))
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
-  // Subject gallery: property-level uploads only. Orphan MLS rows without a
-  // comparable_property_id must not inflate subject photo counts on the PDF.
-  const subjectPhotoPaths = photoRecords
-    .filter((p) => !p.comparablePropertyId && p.source !== "mls")
-    .map((p) => p.storagePath);
+  // Subject gallery: property-level photos (no comparable link). Prefer
+  // non-MLS uploads first, then allow remaining subject-linked rows so the
+  // PDF is not empty when staff only have MLS-sourced subject images.
+  const subjectPhotoPaths = [
+    ...photoRecords.filter((p) => !p.comparablePropertyId && p.source !== "mls"),
+    ...photoRecords.filter((p) => !p.comparablePropertyId && p.source === "mls"),
+  ].map((p) => p.storagePath);
 
   const photosByComp = new Map<string, string[]>();
   for (const p of photoRecords) {

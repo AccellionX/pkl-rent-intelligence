@@ -1,3 +1,9 @@
+/**
+ * Bump when the printable layout changes so approved snapshots are re-locked
+ * and final PDFs are not silently replayed from an older renderer.
+ */
+export const PDF_LAYOUT_VERSION = "855-gold-v2";
+
 /** PKL branded PDF tokens — match existing demo navy/gold system. */
 export const PDF_BRAND = {
   navy: { r: 11, g: 31, b: 58 },

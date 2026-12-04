@@ -274,8 +274,19 @@ export function renderReportPdfWithJsPdf(opts: {
   doc.text(metaLines, MARGIN, y);
   y += metaLines.length * 11 + 14;
 
-  // Subject photos
-  const subjectPaths = payload.property.photoPaths.slice(0, 3);
+  // Subject photos — prefer ordered photo records, fall back to photoPaths.
+  const subjectPaths = (
+    (payload.property.photos ?? [])
+      .filter((p) => !p.comparablePropertyId)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((p) => p.storagePath)
+      .filter(Boolean).length
+      ? (payload.property.photos ?? [])
+          .filter((p) => !p.comparablePropertyId)
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((p) => p.storagePath)
+      : payload.property.photoPaths
+  ).slice(0, 3);
   const subjectUrls = subjectPaths
     .map((p) => photoDataUrls[p])
     .filter((u): u is string => Boolean(u));

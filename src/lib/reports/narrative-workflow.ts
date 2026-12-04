@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/domain/database.types";
+import { PDF_LAYOUT_VERSION } from "@/lib/pdf/brand";
 import { assembleReportPayload } from "./assemble";
 import {
   generateClaudeNarrative,
@@ -286,7 +287,7 @@ export async function createReportContentSnapshot(opts: {
     .limit(1);
 
   const latest = existingRows?.[0] ?? null;
-  const currentFp = `${assembled.narrative.inputFingerprint ?? ""}|${narrative.approvedAt ?? ""}|${snapshotContentPhotoKey(assembled)}`;
+  const currentFp = `${assembled.narrative.inputFingerprint ?? ""}|${narrative.approvedAt ?? ""}|${snapshotContentPhotoKey(assembled)}|layout:${PDF_LAYOUT_VERSION}`;
   if (latest && snapshotNarrativeFingerprint(latest.payload) === currentFp) {
     return { snapshot: latest, assembled, reused: true as const };
   }

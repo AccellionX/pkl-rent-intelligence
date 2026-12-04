@@ -44,15 +44,18 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     let acknowledgedKeys: string[] = [];
+    let forceRegenerate = false;
     try {
       const body = (await request.clone().json()) as {
         acknowledgedWarningKeys?: string[];
+        forceRegenerate?: boolean;
       };
       if (Array.isArray(body?.acknowledgedWarningKeys)) {
         acknowledgedKeys = body.acknowledgedWarningKeys.filter(
           (k): k is string => typeof k === "string",
         );
       }
+      forceRegenerate = body?.forceRegenerate === true;
     } catch {
       /* empty body ok */
     }
@@ -85,7 +88,8 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     // Natural idempotency: already finalized for this snapshot version.
-    if (snapshot.generated_file_path) {
+    // Staff can force a re-render after PDF layout/code changes.
+    if (snapshot.generated_file_path && !forceRegenerate) {
       const auto = await attemptAutomaticDriveBackup({
         supabase,
         reportId: id,
@@ -140,6 +144,8 @@ export async function POST(request: Request, context: RouteContext) {
       pdfByteLength: number | null;
       engine?: string;
       pageCount?: number;
+      pdfBase64?: string;
+      filename?: string;
     };
 
     const result = await runIdempotent<FinalizePayload>({
@@ -155,7 +161,7 @@ export async function POST(request: Request, context: RouteContext) {
           .select("id, version, payload, generated_file_path, generated_file_bucket")
           .eq("id", snapshot.id)
           .maybeSingle();
-        if (fresh?.generated_file_path) {
+        if (fresh?.generated_file_path && !forceRegenerate) {
           const auto = await attemptAutomaticDriveBackup({
             supabase,
             reportId: id,
@@ -193,7 +199,10 @@ export async function POST(request: Request, context: RouteContext) {
           };
         }
 
-        const payload = (fresh?.payload ?? snapshot.payload) as unknown as CanonicalReportPayload;
+        // Prefer live assembly on forced regenerate so photos/comps match current review.
+        const payload = (
+          forceRegenerate ? live : ((fresh?.payload ?? snapshot.payload) as unknown)
+        ) as CanonicalReportPayload;
         if (!payload.property.photos) {
           payload.property.photos = (payload.property.photoPaths ?? []).map((path, i) => ({
             id: `snapshot-${i}`,
@@ -264,6 +273,7 @@ export async function POST(request: Request, context: RouteContext) {
           driveBackupMessage = auto.message;
         }
 
+        const filename = `PKL-${payload.property.name.replace(/\s+/g, "-")}-final.pdf`;
         return {
           data: {
             snapshotId: snapshot.id,
@@ -279,6 +289,8 @@ export async function POST(request: Request, context: RouteContext) {
                 : "Final PDF stored. Save to Google Drive when the report is completed and a folder is assigned.",
             replayed: false,
             pdfByteLength: rendered.bytes.byteLength,
+            pdfBase64: Buffer.from(rendered.bytes).toString("base64"),
+            filename,
           },
           status: 201,
         };
