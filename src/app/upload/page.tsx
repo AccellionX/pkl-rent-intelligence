@@ -55,8 +55,9 @@ import {
 import { classifyUploadFile } from "@/lib/uploads/classify-upload";
 import {
   DOCUMENT_SLOTS,
+  defaultMlsDialectForState,
   getDocumentSlot,
-  MLS_DIALECT_OPTIONS,
+  mlsDialectOptionsForState,
   resolveSourceTypeForSlot,
   summarizeSlotUploads,
   type DocumentSlotId,
@@ -154,7 +155,7 @@ function UploadContent() {
   const updateUpload = useDemoStore((s) => s.updateUpload);
   const liveOrg = useLiveOrg();
   const [liveProperties, setLiveProperties] = useState<
-    Array<{ id: string; name: string }>
+    Array<{ id: string; name: string; state?: string | null }>
   >([]);
   const [liveUnitTypes, setLiveUnitTypes] = useState<
     Array<{ id: string; label: string }>
@@ -183,8 +184,14 @@ function UploadContent() {
       .then((r) => r.json())
       .then((json) => {
         if (cancelled || !json.ok) return;
-        const props = (json.data.properties ?? []) as Array<{ id: string; name: string }>;
-        setLiveProperties(props.map((p) => ({ id: p.id, name: p.name })));
+        const props = (json.data.properties ?? []) as Array<{
+          id: string;
+          name: string;
+          state?: string | null;
+        }>;
+        setLiveProperties(
+          props.map((p) => ({ id: p.id, name: p.name, state: p.state ?? null })),
+        );
         setOrganizationId((prev) => prev || orgId);
         // Prefer the property from the URL (Documents / report Step 1).
         // Never fall back to props[0] when the URL has no buildingId.
@@ -267,6 +274,22 @@ function UploadContent() {
     () => liveProperties.find((p) => p.id === propertyId)?.name ?? "",
     [liveProperties, propertyId],
   );
+  const selectedPropertyState = useMemo(
+    () => liveProperties.find((p) => p.id === propertyId)?.state ?? null,
+    [liveProperties, propertyId],
+  );
+  const mlsDialectOptions = useMemo(
+    () => mlsDialectOptionsForState(selectedPropertyState),
+    [selectedPropertyState],
+  );
+
+  useEffect(() => {
+    if (!propertyId) return;
+    const next = defaultMlsDialectForState(selectedPropertyState);
+    setMlsDialect((prev) =>
+      mlsDialectOptions.some((opt) => opt.value === prev) ? prev : next,
+    );
+  }, [propertyId, selectedPropertyState, mlsDialectOptions]);
   const activeReportMeta = useMemo(
     () => liveReports.find((r) => r.id === reportRunId) ?? null,
     [liveReports, reportRunId],
@@ -476,8 +499,14 @@ function UploadContent() {
           ? ["row", "name", "address", "match", "status", "notes"]
           : ["row", "address", "rent", "match", "status", "notes"],
         rows: candidateRows,
-        summary: `Saved ${json.data.parseSummary.extractionCount} extracted item${
-          json.data.parseSummary.extractionCount === 1 ? "" : "s"
+        summary: `Saved ${
+          json.data.parseSummary.extractionCount ??
+          (Array.isArray(json.data.extractions) ? json.data.extractions.length : 0)
+        } extracted item${
+          (json.data.parseSummary.extractionCount ??
+            (Array.isArray(json.data.extractions) ? json.data.extractions.length : 0)) === 1
+            ? ""
+            : "s"
         }${candidateCount ? ` · ${candidateCount} ready for review later` : ""}${
           conflictCount ? ` · ${conflictCount} rent differences to verify` : ""
         }`,
@@ -1190,7 +1219,7 @@ function UploadContent() {
                                 }
                                 aria-label="MLS dialect"
                               >
-                                {MLS_DIALECT_OPTIONS.map((opt) => (
+                                {mlsDialectOptions.map((opt) => (
                                   <option key={opt.value} value={opt.value}>
                                     {opt.label}
                                   </option>

@@ -161,6 +161,12 @@ export function LiveDriveSettings({ organizationId }: { organizationId: string }
                   {toUserFacingError(status.connectionError, status.connectionError)}
                 </p>
               ) : null}
+              {!status?.configured ? (
+                <p className="text-amber-800">
+                  Google Drive is not connected on this server yet. Ask an administrator to finish
+                  Drive setup, then use Create reports root folder below.
+                </p>
+              ) : null}
               {!status?.migrationReady ? (
                 <p className="text-amber-800">
                   Google Drive folder settings aren’t ready yet. Please contact your administrator.
@@ -175,10 +181,10 @@ export function LiveDriveSettings({ organizationId }: { organizationId: string }
                 value={folderInput}
                 onChange={(e) => setFolderInput(e.target.value)}
                 placeholder="Paste a Google Drive folder link"
-                disabled={!status?.migrationReady}
+                disabled={!status?.migrationReady || !status?.configured}
               />
               <p className="text-xs text-ink-muted">
-                Prefer Create reports root folder so PKL can access it with the connected
+                Use Create reports root folder first so PKL can access it with the connected
                 Google account. Pasted folders only work if this app already created them.
               </p>
               <div className="flex flex-wrap gap-2">

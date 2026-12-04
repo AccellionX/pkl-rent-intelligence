@@ -236,6 +236,35 @@ export async function GET(request: Request, context: RouteContext) {
     const approved = unitRows.filter((u) => u.status === "approved");
     const rejected = unitRows.filter((u) => u.status === "rejected");
 
+    const approvedWithRent = approved.filter(
+      (u) => u.hasAvailableData !== false && (u.rentMin != null || u.rentMax != null),
+    );
+    const rentValues = approvedWithRent
+      .map((u) => {
+        if (u.rentMin != null && u.rentMax != null) return (u.rentMin + u.rentMax) / 2;
+        return u.rentMin ?? u.rentMax;
+      })
+      .filter((n): n is number => n != null && Number.isFinite(n));
+    const sqftValues = approved
+      .map((u) => u.sqft)
+      .filter((n): n is number => n != null && Number.isFinite(n) && n > 0);
+    const mean = (vals: number[]) =>
+      vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+    const helloDom =
+      acceptedMarketMetrics.find((m) => m.daysOnMarket != null)?.daysOnMarket ??
+      pendingMarketMetrics.find((m) => m.daysOnMarket != null)?.daysOnMarket ??
+      null;
+
+    const selectedCompAverages = {
+      approvedCount: approved.length,
+      listingCount: approvedWithRent.length,
+      averageAsking: mean(rentValues),
+      averageSqft: mean(sqftValues),
+      daysOnMarketHelloData: helloDom,
+      sourceNote:
+        "Asking rent and square footage average approved comps. Days on market uses HelloData.",
+    };
+
     return jsonOk({
       propertyId,
       organizationId,
@@ -253,6 +282,7 @@ export async function GET(request: Request, context: RouteContext) {
       pendingCandidates,
       pendingMarketMetrics,
       acceptedMarketMetrics,
+      selectedCompAverages,
       approvedUnits: approved,
       excludedUnits: rejected,
       summary: {

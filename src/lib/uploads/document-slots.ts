@@ -43,7 +43,7 @@ export const DOCUMENT_SLOTS: DocumentSlotDef[] = [
   {
     id: "mls",
     label: "MLS",
-    description: "PDF export — choose RI or CT dialect",
+    description: "PDF export — MLS for this property’s state",
     sourceTypes: ["mls_ri_pdf", "mls_ct_pdf"],
     accept: ".pdf",
     defaultSourceType: "mls_ri_pdf",
@@ -69,10 +69,32 @@ export const DOCUMENT_SLOTS: DocumentSlotDef[] = [
 export const MLS_DIALECT_OPTIONS: Array<{
   value: "mls_ri_pdf" | "mls_ct_pdf";
   label: string;
+  /** US state codes this dialect belongs to (one MLS per property by state). */
+  states: string[];
 }> = [
-  { value: "mls_ri_pdf", label: "RI State-Wide MLS" },
-  { value: "mls_ct_pdf", label: "CT connectMLS" },
+  { value: "mls_ri_pdf", label: "RI State-Wide MLS", states: ["RI"] },
+  { value: "mls_ct_pdf", label: "CT connectMLS", states: ["CT"] },
 ];
+
+/** MLS dialects allowed for a property state — one MLS per property by state. */
+export function mlsDialectOptionsForState(
+  state: string | null | undefined,
+): typeof MLS_DIALECT_OPTIONS {
+  const normalized = String(state ?? "")
+    .trim()
+    .toUpperCase();
+  if (!normalized) return MLS_DIALECT_OPTIONS;
+  const matched = MLS_DIALECT_OPTIONS.filter((opt) =>
+    opt.states.includes(normalized),
+  );
+  return matched.length > 0 ? matched : MLS_DIALECT_OPTIONS;
+}
+
+export function defaultMlsDialectForState(
+  state: string | null | undefined,
+): "mls_ri_pdf" | "mls_ct_pdf" {
+  return mlsDialectOptionsForState(state)[0]?.value ?? "mls_ri_pdf";
+}
 
 export function getDocumentSlot(id: DocumentSlotId): DocumentSlotDef {
   const slot = DOCUMENT_SLOTS.find((s) => s.id === id);

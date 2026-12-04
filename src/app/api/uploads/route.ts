@@ -282,6 +282,7 @@ async function processValidatedUpload(opts: {
           parseSummary: {
             kind: "zillow_xlsx",
             dialect: result.parse.dialect,
+            extractionCount: (extractions ?? []).length,
             snapshotCount: result.parse.snapshots.length,
             weeklyMetricIds: result.weeklyMetricIds,
             warnings: result.parse.warnings,
@@ -318,6 +319,7 @@ async function processValidatedUpload(opts: {
           parseSummary: {
             kind: "apartments_xlsx",
             dialect: result.parse.dialect,
+            extractionCount: (extractions ?? []).length,
             weekStart: result.parse.weekStart,
             weekEnd: result.parse.weekEnd,
             phoneCalls: result.parse.phoneCalls,

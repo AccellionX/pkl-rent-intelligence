@@ -22,6 +22,7 @@ export type ExtractionWarningCode =
   | "zillow_property_unmatched"
   | "zillow_no_weekly_sheet"
   | "apartments_property_name_missing"
+  | "apartments_property_name_inferred"
   | "apartments_tours_missing"
   | "apartments_applications_missing"
   | "apartments_period_unparsed";

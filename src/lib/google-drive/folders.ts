@@ -190,14 +190,13 @@ export async function createOrganizationDriveRootFolder(opts: {
   const name = (opts.folderName?.trim() || "PKL DEV Reports").slice(0, 180);
   const port = opts.drive ?? getGoogleDrivePort();
 
-  let existing;
+  // drive.file scope may not list unrelated My Drive children — treat list failures
+  // as "none found" and create a new root the app owns.
+  let existing: Awaited<ReturnType<GoogleDrivePort["listChildFolders"]>> = [];
   try {
     existing = await port.listChildFolders("root", name);
-  } catch (error) {
-    throw mapGoogleDriveError(
-      error,
-      "Could not check for an existing reports root folder.",
-    );
+  } catch {
+    existing = [];
   }
 
   const folder =

@@ -294,7 +294,20 @@ export async function assembleReportPayload(
     eligibleForStats: c.includedInStats,
   }));
 
-  const stats = computeApprovedCompStats(statRows);
+  const statsBase = computeApprovedCompStats(statRows);
+  const marketStats = await loadAcceptedMarketStats(
+    supabase,
+    property.id,
+    Number(unitType.beds),
+  );
+  // Client rule: market averages use selected comps for rent/count/sqft;
+  // days on market prefers accepted HelloData market DOM when present.
+  const helloDom =
+    marketStats.find((m) => m.daysOnMarket != null)?.daysOnMarket ?? null;
+  const stats = {
+    ...statsBase,
+    averageDaysOnMarket: helloDom ?? statsBase.averageDaysOnMarket,
+  };
 
   const { data: weeklyRows } = await supabase
     .from("weekly_metrics")
@@ -507,7 +520,7 @@ export async function assembleReportPayload(
             ? Number(report.recommended_rent_high)
             : null,
       },
-      marketStats: await loadAcceptedMarketStats(supabase, property.id, Number(unitType.beds)),
+      marketStats,
     },
     comparables: {
       approvedIncluded,
@@ -520,7 +533,7 @@ export async function assembleReportPayload(
         "Price per square foot uses available square-footage when provided.",
         "Listings still awaiting review, or marked excluded, are omitted from pricing.",
         "The recommended rent range is set by PKL staff and is not overwritten by market averages or narrative tools.",
-        "Unit-type market averages (for example HelloData days on market) are shown separately when staff accept them — they do not replace the average days on market across approved individual listings.",
+        "Unit-type market averages use approved selected comps for asking rent, listing count, and square footage; days on market uses HelloData when staff accept that market figure.",
       ],
     },
     weekly: {

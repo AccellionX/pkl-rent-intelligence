@@ -143,14 +143,71 @@ function propertyNameFromIncludedTable(rows: unknown[][]): string | null {
     const row = rows[i] ?? [];
     const joined = row.map((c) => String(c ?? "").toLowerCase()).join("|");
     if (joined.includes("property name") && joined.includes("phone calls")) {
-      const next = rows[i + 1];
-      if (!next) return null;
-      // Header may be offset: Property Name is not always col 0
       const map = headerMap(row);
       const idx = map.get("property name");
-      if (idx == null) return cellStr(next[3] ?? next[0]);
-      return cellStr(next[idx]);
+      // Newer exports sometimes put the property on the header row itself
+      // immediately after a "PROPERTIES INCLUDED…" label cell.
+      if (idx != null) {
+        const sameRowName = cellStr(row[idx]);
+        if (
+          sameRowName &&
+          !/^property\s*name$/i.test(sameRowName) &&
+          !/properties\s+included/i.test(sameRowName)
+        ) {
+          return sameRowName;
+        }
+      }
+      const next = rows[i + 1];
+      if (!next) return null;
+      // Header may be offset: Property Name is not always col 0.
+      // When col0 is "PROPERTIES INCLUDED…", data often starts at col0 anyway.
+      if (idx == null) return cellStr(next[0] ?? next[3]);
+      const byHeader = cellStr(next[idx]);
+      if (byHeader && !/^top\s+off/i.test(byHeader)) return byHeader;
+      // Guard against picking the PMC column when the sheet is misaligned.
+      return cellStr(next[0]) ?? byHeader;
     }
+  }
+  return null;
+}
+
+function propertyNameFromDetailSheets(
+  wb: XLSX.WorkBook,
+): string | null {
+  for (const name of wb.SheetNames) {
+    if (!/^(Phone Calls|Emails|Tours|Apply Now)/i.test(name)) continue;
+    const sheet = wb.Sheets[name];
+    if (!sheet) continue;
+    const rows = XLSX.utils.sheet_to_json(sheet, {
+      header: 1,
+      defval: null,
+      raw: false,
+    }) as unknown[][];
+    let headerIdx = -1;
+    for (let i = 0; i < rows.length; i++) {
+      const joined = (rows[i] ?? []).map((c) => String(c ?? "").toLowerCase()).join("|");
+      if (joined.includes("property name") && joined.includes("date/time")) {
+        headerIdx = i;
+        break;
+      }
+    }
+    if (headerIdx < 0) continue;
+    const map = headerMap(rows[headerIdx] ?? []);
+    for (let r = headerIdx + 1; r < rows.length; r++) {
+      const property = cellStr(pick(map, rows[r] ?? [], "property name"));
+      if (property) return property;
+    }
+  }
+  return null;
+}
+
+function propertyNameFromFilename(filename: string): string | null {
+  const base = filename.replace(/\.[^.]+$/, "");
+  // e.g. "APT.com - Lead Details Report - 30 Veterans .xlsx"
+  const afterDash = base.split(/\s[-–—]\s/).map((s) => s.trim()).filter(Boolean);
+  const tail = afterDash.length >= 2 ? afterDash[afterDash.length - 1]! : null;
+  if (tail && !/lead\s*details|report|apt\.?com|apartments/i.test(tail)) {
+    return tail.replace(/\s+/g, " ").trim() || null;
   }
   return null;
 }
@@ -188,13 +245,22 @@ export function parseApartmentsXlsxBuffer(opts: {
   const tours = summaryMetric(summaryRows, "Tours");
   const applications = summaryMetric(summaryRows, "Apply Now");
   const totalPropertiesInReport = summaryMetric(summaryRows, "TOTAL PROPERTIES");
-  const propertyNameFromReport = propertyNameFromIncludedTable(summaryRows);
+  const propertyNameFromTable = propertyNameFromIncludedTable(summaryRows);
+  const propertyNameFromReport =
+    propertyNameFromTable ??
+    propertyNameFromDetailSheets(wb) ??
+    propertyNameFromFilename(opts.filename);
 
   if (!propertyNameFromReport) {
     warnings.push({
       code: "apartments_property_name_missing",
       message:
         "Lead Summary did not include a property name row — rely on upload property selection and confirm manually",
+    });
+  } else if (!propertyNameFromTable) {
+    warnings.push({
+      code: "apartments_property_name_inferred",
+      message: `Property name inferred as "${propertyNameFromReport}" from detail sheets or filename`,
     });
   }
   if (tours == null) {

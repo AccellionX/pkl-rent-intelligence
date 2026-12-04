@@ -183,17 +183,35 @@ export async function persistZillowWeeklyParse(opts: {
       matchConfidence: snap.matchConfidence,
     };
 
-    const { data: existing } = await opts.supabase
-      .from("weekly_metrics")
-      .select("id, apartments_metrics, staff_notes, tours_scheduled, tours_completed, applications_received")
-      .eq("property_id", opts.propertyId)
-      .eq("week_start", snap.weekStart!)
-      .maybeSingle();
+    // Prefer same week_end (Apartments Date Range end often matches Zillow “as of”
+    // even when last-7 start is one day later), then exact week_start.
+    const { data: byEnd } = snap.weekEnd
+      ? await opts.supabase
+          .from("weekly_metrics")
+          .select(
+            "id, week_start, apartments_metrics, staff_notes, tours_scheduled, tours_completed, applications_received",
+          )
+          .eq("property_id", opts.propertyId)
+          .eq("week_end", snap.weekEnd)
+          .maybeSingle()
+      : { data: null };
+    const { data: byStart } = byEnd
+      ? { data: null }
+      : await opts.supabase
+          .from("weekly_metrics")
+          .select(
+            "id, week_start, apartments_metrics, staff_notes, tours_scheduled, tours_completed, applications_received",
+          )
+          .eq("property_id", opts.propertyId)
+          .eq("week_start", snap.weekStart!)
+          .maybeSingle();
+    const existing = byEnd ?? byStart;
 
     if (existing) {
       const { data: updated, error } = await opts.supabase
         .from("weekly_metrics")
         .update({
+          // Keep earlier canonical week_start when Apartments already created the row
           week_end: snap.weekEnd!,
           zillow_metrics: zillowMetrics as unknown as Json,
           zillow_document_id: document.id,

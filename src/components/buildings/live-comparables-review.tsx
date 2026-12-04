@@ -74,6 +74,15 @@ type UnitRow = {
   hasAvailableData?: boolean;
 };
 
+type SelectedCompAverages = {
+  approvedCount: number;
+  listingCount: number;
+  averageAsking: number | null;
+  averageSqft: number | null;
+  daysOnMarketHelloData: number | null;
+  sourceNote: string;
+};
+
 type ReviewPayload = {
   propertyId: string;
   unitTypeId: string | null;
@@ -87,6 +96,7 @@ type ReviewPayload = {
   pendingCandidates: PendingCandidate[];
   pendingMarketMetrics?: MarketMetric[];
   acceptedMarketMetrics?: MarketMetric[];
+  selectedCompAverages?: SelectedCompAverages | null;
   approvedUnits: UnitRow[];
   excludedUnits: UnitRow[];
   summary: {
@@ -458,65 +468,85 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
         <Stat label="Source documents" value={String(data.summary.documentCount)} />
       </div>
 
-      {(data.pendingMarketMetrics?.length ?? 0) > 0 ? (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">Unit-type market averages</CardTitle>
-            <CardDescription>
-              HelloData market statistics for the area — separate from individual comparable
-              listings. Accepting these does not change average days on market across your
-              approved comps.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {data.pendingMarketMetrics!.map((m) => (
-              <div
-                key={m.id}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border px-3 py-3"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="font-medium text-navy">{m.unitTypeLabel} market average</div>
-                  <p className="text-sm text-ink-muted">
-                    Days on market {m.daysOnMarket ?? "—"}
-                    {m.askingRent != null ? ` · Asking ${money(m.askingRent)}` : ""}
-                    {m.listings != null ? ` · ${m.listings} listings` : ""}
-                    {m.avgSqft != null ? ` · Avg ${m.avgSqft} sq ft` : ""}
-                  </p>
-                  <Textarea
-                    className="mt-1 text-sm"
-                    rows={1}
-                    placeholder="Optional note for this decision"
-                    value={rowReason[m.id] ?? ""}
-                    onChange={(e) =>
-                      setRowReason((prev) => ({ ...prev, [m.id]: e.target.value }))
-                    }
-                  />
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Unit-type market averages</CardTitle>
+          <CardDescription>
+            Asking rent, listing count, and square footage average your approved comps.
+            Days on market comes from HelloData only.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="rounded-lg border border-border px-3 py-3">
+            <div className="font-medium text-navy">Selected comps average</div>
+            <p className="mt-1 text-sm text-ink-muted">
+              Days on market{" "}
+              {data.selectedCompAverages?.daysOnMarketHelloData ?? "—"}
+              {data.selectedCompAverages?.averageAsking != null
+                ? ` · Asking ${money(data.selectedCompAverages.averageAsking)}`
+                : " · Asking —"}
+              {` · ${data.selectedCompAverages?.listingCount ?? 0} listings`}
+              {data.selectedCompAverages?.averageSqft != null
+                ? ` · Avg ${data.selectedCompAverages.averageSqft} sq ft`
+                : ""}
+            </p>
+            {(data.selectedCompAverages?.approvedCount ?? 0) === 0 ? (
+              <p className="mt-2 text-xs text-ink-muted">
+                Approve comparable listings below to populate asking rent and square-footage
+                averages.
+              </p>
+            ) : null}
+          </div>
+
+          {(data.pendingMarketMetrics?.length ?? 0) > 0
+            ? data.pendingMarketMetrics!.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border px-3 py-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="font-medium text-navy">
+                      HelloData days on market · {m.unitTypeLabel}
+                    </div>
+                    <p className="text-sm text-ink-muted">
+                      Days on market {m.daysOnMarket ?? "—"}
+                      {m.listings != null ? ` · ${m.listings} HelloData listings (reference)` : ""}
+                    </p>
+                    <Textarea
+                      className="mt-1 text-sm"
+                      rows={1}
+                      placeholder="Optional note for this decision"
+                      value={rowReason[m.id] ?? ""}
+                      onChange={(e) =>
+                        setRowReason((prev) => ({ ...prev, [m.id]: e.target.value }))
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="gold"
+                      pending={busyId === m.id}
+                      disabled={busyId != null && busyId !== m.id}
+                      onClick={() => void reviewMarketMetric(m.id, "accepted")}
+                    >
+                      Accept days on market
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      pending={busyId === m.id}
+                      disabled={busyId != null && busyId !== m.id}
+                      onClick={() => void reviewMarketMetric(m.id, "rejected")}
+                    >
+                      Exclude
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="gold"
-                    pending={busyId === m.id}
-                    disabled={busyId != null && busyId !== m.id}
-                    onClick={() => void reviewMarketMetric(m.id, "accepted")}
-                  >
-                    Accept market average
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    pending={busyId === m.id}
-                    disabled={busyId != null && busyId !== m.id}
-                    onClick={() => void reviewMarketMetric(m.id, "rejected")}
-                  >
-                    Exclude
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      ) : null}
+              ))
+            : null}
+        </CardContent>
+      </Card>
 
       {(data.acceptedMarketMetrics?.length ?? 0) > 0 ? (
         <Card>

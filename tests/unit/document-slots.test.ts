@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   DOCUMENT_SLOTS,
+  defaultMlsDialectForState,
+  mlsDialectOptionsForState,
   resolveSourceTypeForSlot,
   slotIdForSourceType,
   summarizeSlotUploads,
@@ -38,6 +40,14 @@ describe("document slots", () => {
     expect(slotIdForSourceType("mls_ct_pdf")).toBe("mls");
     expect(slotIdForSourceType("rentometer_xlsx")).toBe("rentometer");
     expect(slotIdForSourceType("unknown")).toBeNull();
+  });
+
+  it("offers one MLS dialect per property state", () => {
+    expect(mlsDialectOptionsForState("RI").map((o) => o.value)).toEqual(["mls_ri_pdf"]);
+    expect(mlsDialectOptionsForState("CT").map((o) => o.value)).toEqual(["mls_ct_pdf"]);
+    expect(defaultMlsDialectForState("RI")).toBe("mls_ri_pdf");
+    expect(defaultMlsDialectForState("CT")).toBe("mls_ct_pdf");
+    expect(mlsDialectOptionsForState("MA").length).toBeGreaterThan(1);
   });
 
   it("marks slots uploaded from the latest matching document", () => {

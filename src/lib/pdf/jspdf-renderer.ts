@@ -377,25 +377,24 @@ export function renderReportPdfWithJsPdf(opts: {
   doc.text(sourceAvgLine, margin, y);
   y += sourceAvgLine.length * 10 + 6;
 
-  // Unit-type market averages (accepted HelloData etc.) — never substitutes listing Avg DOM
-  if (payload.pricing.marketStats?.length) {
+  // Unit-type market averages: selected-comp asking/count/sqft + HelloData DOM only
+  {
     y = ensureSpace(doc, y, 40);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(10);
     doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-    doc.text("Unit-type market averages (reviewed)", margin, y);
+    doc.text("Unit-type market averages", margin, y);
     y += 12;
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-    for (const m of payload.pricing.marketStats) {
-      const line = `${m.sourceLabel} ${m.unitTypeLabel}: ${m.daysOnMarket != null ? `${m.daysOnMarket} days on market` : "— days on market"}${m.askingRent != null ? ` · asking ${money(m.askingRent)}` : ""}${m.listings != null ? ` · ${m.listings} listings` : ""}`;
-      const wrapped = doc.splitTextToSize(line, contentW);
-      y = ensureSpace(doc, y, wrapped.length * 11 + 2);
-      doc.text(wrapped, margin, y);
-      y += wrapped.length * 11 + 2;
-    }
-    y += 6;
+    const helloDom =
+      payload.pricing.marketStats?.find((m) => m.daysOnMarket != null)?.daysOnMarket ??
+      null;
+    const avgLine = `Selected comps: ${helloDom != null ? `${helloDom} days on market (HelloData)` : "— days on market"}${stats.blendedAverageRent != null ? ` · Asking ${money(stats.blendedAverageRent)}` : ""}${` · ${stats.eligibleGroupedCount} listings`}${stats.averagePsf != null ? ` · Avg ${psf(stats.averagePsf)}` : ""}`;
+    const wrappedAvg = doc.splitTextToSize(avgLine, contentW);
+    doc.text(wrappedAvg, margin, y);
+    y += wrappedAvg.length * 11 + 6;
   }
 
   // Rent-range chart from actual approved values only

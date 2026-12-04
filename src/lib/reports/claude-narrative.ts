@@ -200,7 +200,48 @@ export function buildDeterministicNarrativeDraft(
       blended != null && rangeLow != null && rangeHigh != null
         ? `Approved comps support a blended average near $${blended} with an observed range of $${rangeLow}–$${rangeHigh} across ${payload.pricing.stats.eligibleGroupedCount} eligible building group(s).`
         : `Insufficient eligible approved comps are available to summarize a comparison range.`,
-    marketContext: `Subject property ${payload.property.name} (${payload.property.city}, ${payload.property.state}) ${payload.unitType.beds}BR/${payload.unitType.baths}BA. Source-set averages are computed only from approved unit-type data.`,
+    marketContext: (() => {
+      const stats = payload.pricing.stats;
+      const market = payload.pricing.marketStats?.[0];
+      const parts = [
+        `Subject property ${payload.property.name} (${payload.property.city}, ${payload.property.state}) ${payload.unitType.beds}BR/${payload.unitType.baths}BA.`,
+      ];
+      if (stats.blendedAverageRent != null) {
+        parts.push(
+          `Selected-comp asking average $${stats.blendedAverageRent} across ${stats.eligibleGroupedCount} building group(s)`,
+        );
+      }
+      if (stats.averagePsf != null) {
+        parts.push(`avg $${stats.averagePsf}/sq ft`);
+      }
+      const sourceBits = [
+        stats.rentometerSetAverage != null
+          ? `Rentometer $${stats.rentometerSetAverage}`
+          : null,
+        stats.hellodataSetAverage != null
+          ? `HelloData $${stats.hellodataSetAverage}`
+          : null,
+        stats.mlsSetAverage != null ? `MLS $${stats.mlsSetAverage}` : null,
+      ].filter(Boolean);
+      if (sourceBits.length) {
+        parts.push(`source-set averages ${sourceBits.join(", ")}`);
+      }
+      const dom =
+        market?.daysOnMarket ?? stats.averageDaysOnMarket ?? null;
+      if (dom != null) {
+        parts.push(
+          market?.daysOnMarket != null
+            ? `HelloData days on market ${dom}`
+            : `avg days on market ${dom}`,
+        );
+      }
+      if (parts.length === 1) {
+        parts.push(
+          "Approve comparable listings to populate selected-comp averages; HelloData days on market is used when available.",
+        );
+      }
+      return parts.join(". ").replace(/\.\s*\./g, ".") + (parts.length > 1 ? "." : "");
+    })(),
     weeklyPerformance: latest
       ? `For week ${latest.weekStart}→${latest.weekEnd} (property-wide): Zillow weekly leads ${latest.zillow.weekly.totalLeads ?? "unavailable"}; listing-to-date leads ${latest.zillow.listingToDate.totalLeads ?? "unavailable"}; Apartments.com phones ${latest.apartments.phoneCalls ?? "unavailable"}, emails ${latest.apartments.emails ?? "unavailable"}.`
       : `Weekly platform metrics have not been uploaded for this property.`,
