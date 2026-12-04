@@ -48,14 +48,21 @@ export async function GET(_request: Request, context: RouteContext) {
             source_document_id: string;
             field_key: string;
             review_status: string;
-            normalized_value: Record<string, unknown> | null;
+            normalized_value: unknown;
           }> };
+
+    const asRecord = (value: unknown): Record<string, unknown> | null => {
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        return value as Record<string, unknown>;
+      }
+      return null;
+    };
 
     const isReviewableExtraction = (row: {
       field_key: string;
-      normalized_value: Record<string, unknown> | null;
+      normalized_value: unknown;
     }) => {
-      const nv = (row.normalized_value ?? {}) as {
+      const nv = (asRecord(row.normalized_value) ?? {}) as {
         isBlankRow?: boolean;
         includeAsCompCandidate?: boolean;
         name?: string | null;
@@ -85,13 +92,15 @@ export async function GET(_request: Request, context: RouteContext) {
       Array<{
         field_key: string;
         review_status: string;
-        normalized_value: Record<string, unknown> | null;
       }>
     >();
     for (const row of extractions ?? []) {
       if (!isReviewableExtraction(row)) continue;
       const list = byDoc.get(row.source_document_id) ?? [];
-      list.push(row);
+      list.push({
+        field_key: row.field_key,
+        review_status: row.review_status,
+      });
       byDoc.set(row.source_document_id, list);
     }
 
