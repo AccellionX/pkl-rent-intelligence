@@ -42,6 +42,27 @@ function listingLinksFromJson(value: Json): Record<string, string> {
   return out;
 }
 
+function propertyNotesFromJson(value: Json): string | null {
+  const notes = asRecord(value).propertyNotes;
+  return typeof notes === "string" && notes.trim() ? notes.trim() : null;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((v): v is string => typeof v === "string" && Boolean(v.trim()))
+    .map((v) => v.trim());
+}
+
+/** Pull a public listing URL staff already stored in comparable notes. */
+export function listingUrlFromComparableNotes(
+  notes: string | null | undefined,
+): string | null {
+  if (!notes) return null;
+  const m = notes.match(/\bWebsite:\s*(https?:\/\/\S+)/i);
+  return m?.[1] ?? null;
+}
+
 /** Strip internal review stamps from owner-facing comparable notes. */
 export function ownerFacingComparableNote(notes: string | null | undefined): string | null {
   if (!notes?.trim()) return null;
@@ -156,13 +177,16 @@ export async function assembleReportPayload(
     .filter((u) => u.status === "available")
     .map((u) => {
       const askingRent = u.asking_rent != null ? Number(u.asking_rent) : null;
+      const marketRent = u.market_rent != null ? Number(u.market_rent) : null;
       return {
         id: u.id,
         unitNumber: u.unit_number,
         sqft: u.sqft,
         askingRent,
+        marketRent,
         status: u.status,
         availableDate: u.available_date,
+        notes: typeof u.notes === "string" && u.notes.trim() ? u.notes.trim() : null,
         incomplete:
           !u.unit_number ||
           u.sqft == null ||
@@ -186,7 +210,7 @@ export async function assembleReportPayload(
   const { data: unitData } = await supabase
     .from("comparable_unit_data")
     .select(
-      "*, comparable_properties(id, name, address_line1, city, state, distance_miles)",
+      "*, comparable_properties(id, name, address_line1, city, state, postal_code, distance_miles, year_built, stories, total_units, mls_number, is_active, notes)",
     )
     .eq("organization_id", report.organization_id)
     .eq("unit_type_id", report.unit_type_id);
@@ -239,7 +263,14 @@ export async function assembleReportPayload(
           address_line1: string;
           city: string;
           state: string;
+          postal_code: string | null;
           distance_miles: number | null;
+          year_built: number | null;
+          stories: number | null;
+          total_units: number | null;
+          mls_number: string | null;
+          is_active: boolean | null;
+          notes: string | null;
         }
       | null;
     const hasConflict = blockedCompIds.has(row.comparable_property_id);
@@ -254,12 +285,21 @@ export async function assembleReportPayload(
       exclusionReason = "No unit-type data available";
     }
     const monthly = monthlyComparableRent(row.rent_min, row.rent_max);
+    const unitNotes =
+      typeof row.notes === "string" ? row.notes : null;
+    const propertyNotes =
+      typeof comp?.notes === "string" ? comp.notes : null;
+    const combinedNotes = [unitNotes, propertyNotes]
+      .filter(Boolean)
+      .join(" · ");
+    const ownerNotes = ownerFacingComparableNote(combinedNotes);
     return {
       comparablePropertyId: row.comparable_property_id,
       name: comp?.name ?? "Comparable",
       addressLine1: comp?.address_line1 ?? "",
       city: comp?.city ?? "",
       state: comp?.state ?? "",
+      postalCode: comp?.postal_code ?? null,
       distanceMiles: comp?.distance_miles ?? null,
       matchTier: row.match_tier,
       sourceType: row.source_type,
@@ -270,9 +310,15 @@ export async function assembleReportPayload(
       sqftMax: row.sqft_max,
       psf: row.psf != null ? Number(row.psf) : null,
       daysOnMarket: row.days_on_market,
-      notes: ownerFacingComparableNote(
-        typeof row.notes === "string" ? row.notes : null,
-      ),
+      yearBuilt: comp?.year_built ?? null,
+      stories: comp?.stories ?? null,
+      totalUnits: comp?.total_units ?? null,
+      mlsNumber: comp?.mls_number ?? null,
+      isActive: comp?.is_active !== false,
+      communityAmenities: stringList(row.community_amenities),
+      unitAmenities: stringList(row.unit_amenities),
+      listingUrl: listingUrlFromComparableNotes(combinedNotes),
+      notes: ownerNotes,
       photoPaths: photosByComp.get(row.comparable_property_id) ?? [],
       includedInStats: included,
       exclusionReason,
@@ -482,6 +528,7 @@ export async function assembleReportPayload(
       photoPaths: subjectPhotoPaths,
       photos: photoRecords,
     },
+    propertyNotes: propertyNotesFromJson(property.external_links),
     unitType: {
       id: unitType.id,
       label: unitType.label,

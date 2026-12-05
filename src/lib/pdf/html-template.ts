@@ -65,6 +65,49 @@ function matchLabel(tier: string | null | undefined): string {
   return "—";
 }
 
+function sourceLine(c: {
+  sourceType: string;
+  mlsNumber?: string | null;
+  listingUrl?: string | null;
+}): string {
+  const parts = [labelSource(c.sourceType)];
+  if (c.mlsNumber) parts.push(`MLS #${c.mlsNumber}`);
+  if (c.listingUrl) parts.push("listing");
+  return parts.join(" · ");
+}
+
+function sqftLabel(c: { sqftMin: number | null; sqftMax: number | null }): string {
+  if (c.sqftMin != null && c.sqftMax != null && c.sqftMin !== c.sqftMax) {
+    return `${c.sqftMin}–${c.sqftMax}`;
+  }
+  return num(c.sqftMin ?? c.sqftMax);
+}
+
+function rentLabel(c: {
+  rentMin: number | null;
+  rentMax: number | null;
+  monthlyRent: number | null;
+}): string {
+  if (c.rentMin != null && c.rentMax != null && c.rentMin !== c.rentMax) {
+    return `${money(c.rentMin)}–${money(c.rentMax)}`;
+  }
+  return money(c.monthlyRent ?? c.rentMin ?? c.rentMax);
+}
+
+function unitsStoriesLabel(c: {
+  totalUnits: number | null;
+  stories: number | null;
+}): string {
+  if (c.totalUnits == null && c.stories == null) return "—";
+  return `${num(c.totalUnits)} / ${num(c.stories)}`;
+}
+
+function bulletList(items: string[], empty = "—"): string {
+  const list = items.filter(Boolean);
+  if (!list.length) return `<ul><li>${escapeHtml(empty)}</li></ul>`;
+  return `<ul>${list.map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>`;
+}
+
 function formatPreparedDate(isoOrDate: string | null | undefined): string {
   if (!isoOrDate) return "";
   const d = new Date(isoOrDate);
@@ -121,13 +164,21 @@ export function buildReportHtml(opts: {
         u.askingRent != null && u.sqft != null && u.sqft > 0
           ? psf(u.askingRent / u.sqft)
           : "—";
+      const history =
+        u.notes?.trim() ||
+        (u.marketRent != null &&
+        u.askingRent != null &&
+        u.marketRent !== u.askingRent
+          ? `Prior ask ${money(u.marketRent)}`
+          : "—");
       return `<tr>
         <td>${escapeHtml(u.unitNumber)}</td>
         <td>${payload.unitType.beds} bd / ${payload.unitType.baths} ba</td>
-        <td>${num(u.sqft)}</td>
+        <td class="num">${num(u.sqft)}</td>
         <td>${escapeHtml(u.availableDate || (u.status === "available" ? "Now" : u.status))}</td>
-        <td>${money(u.askingRent)}</td>
-        <td>${unitPsf}</td>
+        <td class="num">${money(u.askingRent)}</td>
+        <td class="num">${unitPsf}</td>
+        <td>${escapeHtml(history)}</td>
       </tr>`;
     })
     .join("");
@@ -143,24 +194,22 @@ export function buildReportHtml(opts: {
 
   const compsTable = payload.comparables.approvedIncluded
     .map((c) => {
-      const rent =
-        c.rentMin != null && c.rentMax != null && c.rentMin !== c.rentMax
-          ? `${money(c.rentMin)}–${money(c.rentMax)}`
-          : money(c.monthlyRent ?? c.rentMin ?? c.rentMax);
-      const sqft =
-        c.sqftMin != null && c.sqftMax != null && c.sqftMin !== c.sqftMax
-          ? `${c.sqftMin}–${c.sqftMax}`
-          : num(c.sqftMin ?? c.sqftMax);
+      const status = c.isActive ? "Active" : "Inactive";
       return `<tr>
-        <td>${escapeHtml(c.name)}</td>
-        <td><span class="status-active">Active</span></td>
-        <td>${escapeHtml(labelSource(c.sourceType))}</td>
-        <td><span class="match ${matchClass(c.matchTier)}">${escapeHtml(matchLabel(c.matchTier))}</span></td>
-        <td class="num">${sqft}</td>
-        <td class="num">${rent}</td>
+        <td>
+          <div class="t-name">${escapeHtml(c.name)}</div>
+          <div class="t-addr">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)}${
+            c.postalCode ? ` ${escapeHtml(c.postalCode)}` : ""
+          }</div>
+        </td>
+        <td>${escapeHtml(sourceLine(c))}</td>
+        <td class="num">${num(c.yearBuilt)}</td>
+        <td class="num">${sqftLabel(c)}</td>
+        <td class="num">${rentLabel(c)}</td>
         <td class="num">${psf(c.psf)}</td>
         <td class="num">${num(c.daysOnMarket)}</td>
         <td class="num">${c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"}</td>
+        <td><span class="${c.isActive ? "status-active" : ""}">${escapeHtml(status)}</span></td>
       </tr>`;
     })
     .join("");
@@ -168,38 +217,61 @@ export function buildReportHtml(opts: {
   const cropByPath = new Map(photoRecords.map((p) => [p.storagePath, p.crop] as const));
 
   const renderCompCard = (c: (typeof payload.comparables.approvedIncluded)[number]) => {
-    const firstPhoto = c.photoPaths.find((p) => photos[p]);
-    const img = firstPhoto
-      ? `<div class="strip single">${croppedImg(photos[firstPhoto]!, cropByPath.get(firstPhoto) ?? null, "")}</div>`
+    const photoPaths = c.photoPaths.filter((p) => photos[p]).slice(0, 3);
+    const img = photoPaths.length
+      ? `<div class="strip cols-${photoPaths.length}">${photoPaths
+          .map((path) =>
+            croppedImg(photos[path]!, cropByPath.get(path) ?? null, ""),
+          )
+          .join("")}</div>`
       : "";
+    const zip = c.postalCode ? ` ${c.postalCode}` : "";
+    const status = c.isActive ? "Active" : "Inactive";
+    const community =
+      c.communityAmenities.length > 0
+        ? c.communityAmenities
+        : ["Not published on the source pull"];
+    const inUnit =
+      c.unitAmenities.length > 0
+        ? c.unitAmenities
+        : ["Not published on the source pull"];
     return `<article class="comp avoid-break">
       <div class="comp-head">
         <div>
           <h3>${escapeHtml(c.name)}</h3>
-          <p class="addr">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)}${
+          <p class="addr">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)}${escapeHtml(zip)}${
             c.distanceMiles != null ? ` · ${c.distanceMiles} mi` : ""
-          } · ${escapeHtml(labelSource(c.sourceType))} · Active</p>
+          } · ${escapeHtml(sourceLine(c))} · ${escapeHtml(status)}</p>
         </div>
         <span class="match ${matchClass(c.matchTier)}">${escapeHtml(matchLabel(c.matchTier))}</span>
       </div>
       ${img}
       <dl class="stats compact">
-        <div><dt>Status</dt><dd class="good">Active</dd></div>
+        <div><dt>Built</dt><dd>${num(c.yearBuilt)}</dd></div>
+        <div><dt>Units / stories</dt><dd>${escapeHtml(unitsStoriesLabel(c))}</dd></div>
         <div><dt>Bed / bath</dt><dd>${payload.unitType.beds}/${payload.unitType.baths}</dd></div>
-        <div><dt>Sq ft</dt><dd>${
-          c.sqftMin != null && c.sqftMax != null && c.sqftMin !== c.sqftMax
-            ? `${c.sqftMin}–${c.sqftMax}`
-            : num(c.sqftMin ?? c.sqftMax)
-        }</dd></div>
-        <div><dt>List rent</dt><dd>${
-          c.rentMin != null && c.rentMax != null && c.rentMin !== c.rentMax
-            ? `${money(c.rentMin)}–${money(c.rentMax)}`
-            : money(c.monthlyRent)
-        }</dd></div>
+        <div><dt>Sq ft</dt><dd>${sqftLabel(c)}</dd></div>
+        <div><dt>Rent</dt><dd>${rentLabel(c)}</dd></div>
         <div><dt>$ / sq ft</dt><dd>${psf(c.psf)}</dd></div>
-        <div><dt>DOM</dt><dd>${num(c.daysOnMarket)}</dd></div>
+        <div><dt>Distance</dt><dd>${c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"}</dd></div>
+        <div><dt>Days on market</dt><dd>${num(c.daysOnMarket)}</dd></div>
       </dl>
+      <div class="two">
+        <div>
+          <h4>Community / building</h4>
+          ${bulletList(community)}
+        </div>
+        <div>
+          <h4>In-unit</h4>
+          ${bulletList(inUnit)}
+        </div>
+      </div>
       ${c.notes ? `<p class="note">${escapeHtml(c.notes)}</p>` : ""}
+      ${
+        c.listingUrl
+          ? `<p class="note"><a href="${escapeHtml(safeHttpUrl(c.listingUrl) ?? "#")}">${escapeHtml(c.listingUrl)}</a></p>`
+          : ""
+      }
     </article>`;
   };
 
@@ -222,29 +294,79 @@ export function buildReportHtml(opts: {
   }
 
   const latest = payload.weekly.latestWeek;
+  const conversionWeekPct =
+    latest?.zillow.conversionWeek != null
+      ? `${(latest.zillow.conversionWeek * 100).toFixed(1)}%`
+      : "—";
+  const conversionToDatePct =
+    latest?.zillow.conversionToDate != null
+      ? `${(latest.zillow.conversionToDate * 100).toFixed(1)}%`
+      : "—";
   const weeklyBlock = latest
     ? `<section class="avoid-break">
         <h2>Weekly listing update — ${escapeHtml(latest.weekStart)} – ${escapeHtml(latest.weekEnd)}</h2>
         <p class="note">${escapeHtml(payload.weekly.scopeNote)}</p>
-        <table class="lft">
-          <thead><tr><th>Metric</th><th>This week</th><th>Listing to date</th></tr></thead>
-          <tbody>
-            <tr><td>Zillow impressions</td><td>${num(latest.zillow.weekly.impressions)}</td><td>${num(latest.zillow.listingToDate.impressions)}</td></tr>
-            <tr><td>Zillow listing views</td><td>${num(latest.zillow.weekly.listingViews)}</td><td>${num(latest.zillow.listingToDate.listingViews)}</td></tr>
-            <tr><td>Zillow total leads</td><td>${num(latest.zillow.weekly.totalLeads)}</td><td>${num(latest.zillow.listingToDate.totalLeads)}</td></tr>
-            <tr><td>Apartments.com phones</td><td colspan="2">${num(latest.apartments.phoneCalls)}</td></tr>
-            <tr><td>Apartments.com emails</td><td colspan="2">${num(latest.apartments.emails)}</td></tr>
-            <tr><td>Apartments.com tours / apps</td><td colspan="2">${num(latest.apartments.tours)} / ${num(latest.apartments.applications)}</td></tr>
-          </tbody>
-        </table>
+        ${latest.agent.weeklyComments ? `<p>${escapeHtml(latest.agent.weeklyComments)}</p>` : ""}
+        <div class="two">
+          <div>
+            <h4>Zillow listing performance</h4>
+            <table class="lft">
+              <thead><tr><th>Metric</th><th>This week</th><th>Listing to date</th></tr></thead>
+              <tbody>
+                <tr><td>Impressions</td><td>${num(latest.zillow.weekly.impressions)}</td><td>${num(latest.zillow.listingToDate.impressions)}</td></tr>
+                <tr><td>Listing views</td><td>${num(latest.zillow.weekly.listingViews)}</td><td>${num(latest.zillow.listingToDate.listingViews)}</td></tr>
+                <tr><td>Total leads</td><td>${num(latest.zillow.weekly.totalLeads)}</td><td>${num(latest.zillow.listingToDate.totalLeads)}</td></tr>
+                <tr><td>Phone leads</td><td>${num(latest.zillow.weekly.phoneLeads)}</td><td>${num(latest.zillow.listingToDate.phoneLeads)}</td></tr>
+                <tr><td>Email leads</td><td>${num(latest.zillow.weekly.emailLeads)}</td><td>${num(latest.zillow.listingToDate.emailLeads)}</td></tr>
+                <tr><td>Ad impressions</td><td>${num(latest.zillow.weekly.adImpressions)}</td><td>—</td></tr>
+                <tr><td>Ad clicks</td><td>${num(latest.zillow.weekly.adClicks)}</td><td>—</td></tr>
+                <tr><td>Views → leads</td><td>${escapeHtml(conversionWeekPct)}</td><td>${escapeHtml(conversionToDatePct)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <h4>Apartments.com leads</h4>
+            <table class="lft">
+              <thead><tr><th>Metric</th><th>This week</th></tr></thead>
+              <tbody>
+                <tr><td>Phone calls</td><td>${num(latest.apartments.phoneCalls)}</td></tr>
+                <tr><td>Emails</td><td>${num(latest.apartments.emails)}</td></tr>
+                <tr><td>Total leads</td><td>${num(latest.apartments.totalLeads)}</td></tr>
+                <tr><td>Tours booked</td><td>${num(latest.apartments.tours)}</td></tr>
+                <tr><td>Applications</td><td>${num(latest.apartments.applications)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <section class="avoid-break">
+        <h2>Tours and prospect feedback</h2>
+        <dl class="stats" style="grid-template-columns:repeat(3,1fr)">
+          <div><dt>Tours requested</dt><dd>${num(latest.agent.toursScheduled)}</dd></div>
+          <div><dt>Tours completed</dt><dd>${num(latest.agent.toursCompleted)}</dd></div>
+          <div><dt>Applications received</dt><dd>${num(latest.agent.applicationsReceived)}</dd></div>
+        </dl>
         <h3>What prospects told us</h3>
         <p>${escapeHtml(latest.agent.prospectFeedbackSummary ?? "—")}</p>
         <h3>What we are doing this week</h3>
-        <p>Tours scheduled ${num(latest.agent.toursScheduled)} · completed ${num(latest.agent.toursCompleted)} · applications ${num(latest.agent.applicationsReceived)}</p>
-        <p><strong>Agent weekly comments:</strong> ${escapeHtml(latest.agent.weeklyComments ?? "—")}</p>
-        <p><strong>Actions planned:</strong> ${escapeHtml(latest.agent.actionsPlannedNextWeek ?? "—")}</p>
+        <p>${escapeHtml(latest.agent.actionsPlannedNextWeek ?? "—")}</p>
       </section>`
     : `<section><h2>Weekly listing update</h2><p>No weekly metrics uploaded for this reporting period.</p></section>`;
+
+  const marketContext =
+    payload.pricing.marketStats && payload.pricing.marketStats.length > 0
+      ? `<p class="note">HelloData market context: ${payload.pricing.marketStats
+          .map((m) => {
+            const bits = [
+              m.unitTypeLabel,
+              m.listings != null ? `${m.listings} listings` : null,
+              m.askingRent != null ? `avg ask ${money(m.askingRent)}` : null,
+              m.daysOnMarket != null ? `${m.daysOnMarket} DOM` : null,
+            ].filter(Boolean);
+            return bits.join(", ");
+          })
+          .join("; ")}.</p>`
+      : "";
 
   const stats = payload.pricing.stats;
   const subjectAsking =
@@ -254,6 +376,7 @@ export function buildReportHtml(opts: {
   const subjectDom =
     payload.pricing.marketStats?.find((m) => m.daysOnMarket != null)?.daysOnMarket ?? null;
   const { inUnit, building } = splitAmenities(payload.property.amenities);
+  const propertyNotes = payload.propertyNotes?.trim() || null;
   const holdLine =
     payload.narrative.document?.sections.suggestedActions?.trim() ||
     "Hold current asking while leads convert; step down only if applications stall.";
@@ -364,7 +487,11 @@ export function buildReportHtml(opts: {
   .strip {
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 12px;
   }
-  .strip.single { grid-template-columns: minmax(140px, 240px); }
+  .strip.single, .strip.cols-1 { grid-template-columns: minmax(140px, 240px); }
+  .strip.cols-2 { grid-template-columns: 1fr 1fr; }
+  .strip.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
+  .t-name { font-weight: 700; color: var(--navy); }
+  .t-addr { font-size: 7.5pt; color: var(--grey); margin-top: 1px; }
   .strip img, .crop-frame {
     width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 3px; display: block;
     background: var(--band);
@@ -466,6 +593,7 @@ ${draftBanner}
     <div>
       <h4>Building</h4>
       <ul>${(building.length ? building : ["—"]).map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>
+      ${propertyNotes ? `<p class="fee">${escapeHtml(propertyNotes)}</p>` : ""}
       <h4 style="margin-top:12px">Where it is listed</h4>
       <ul>${listingLinks || "<li>No listing links on file</li>"}</ul>
     </div>
@@ -476,10 +604,10 @@ ${draftBanner}
     <thead>
       <tr>
         <th>Unit</th><th>Bed / bath</th><th class="num">Sq ft</th><th>Available</th>
-        <th class="num">Asking rent</th><th class="num">$ / sq ft</th>
+        <th class="num">Asking rent</th><th class="num">$ / sq ft</th><th>Price history</th>
       </tr>
     </thead>
-    <tbody>${unitsRows || "<tr><td colspan=6>No available units</td></tr>"}</tbody>
+    <tbody>${unitsRows || "<tr><td colspan=7>No available units</td></tr>"}</tbody>
   </table>
 
   <h2>Our recommendation</h2>
@@ -500,13 +628,14 @@ ${draftBanner}
   <table>
     <thead>
       <tr>
-        <th>Property</th><th>Status</th><th>Source</th><th>Match</th>
-        <th class="num">Sq ft</th><th class="num">List rent</th><th class="num">$/sf</th>
-        <th class="num">DOM</th><th class="num">Dist</th>
+        <th>Property</th><th>Source</th><th class="num">Built</th>
+        <th class="num">Sq ft</th><th class="num">Rent</th><th class="num">$/sf</th>
+        <th class="num">DOM</th><th class="num">Distance</th><th>Status</th>
       </tr>
     </thead>
     <tbody>${compsTable || "<tr><td colspan=9>No eligible approved comps</td></tr>"}</tbody>
   </table>
+  ${marketContext}
   <h3>How we chose comparables</h3>
   <ul>${payload.comparables.methodology.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>
 

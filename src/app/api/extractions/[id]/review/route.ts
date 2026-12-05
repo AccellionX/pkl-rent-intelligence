@@ -34,6 +34,12 @@ type CandidateNormalized = {
   unit?: string | null;
   daysOnMarket?: number | null;
   yearBuilt?: number | null;
+  totalUnits?: number | null;
+  stories?: number | null;
+  managementCompany?: string | null;
+  amenities?: string[] | null;
+  communityAmenities?: string[] | null;
+  unitAmenities?: string[] | null;
   unitTypes?: Array<{
     unitTypeLabel: string;
     beds: number | null;
@@ -47,6 +53,13 @@ type CandidateNormalized = {
     confidence?: string;
   };
 };
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((v): v is string => typeof v === "string" && Boolean(v.trim()))
+    .map((v) => v.trim());
+}
 
 export async function POST(request: Request, context: RouteContext) {
   try {
@@ -208,6 +221,8 @@ export async function POST(request: Request, context: RouteContext) {
               distance_miles: candidate.distanceMiles ?? null,
               mls_number: candidate.mlsNumber ?? null,
               year_built: candidate.yearBuilt ?? null,
+              stories: candidate.stories ?? null,
+              total_units: candidate.totalUnits ?? null,
               addition_note: body.reason,
               notes: websiteUrl ? `${baseNotes} · Website: ${websiteUrl}` : baseNotes,
             })
@@ -217,15 +232,28 @@ export async function POST(request: Request, context: RouteContext) {
             throw validationError("Failed to create comparable property", compError.message);
           }
           comparablePropertyId = createdComp.id;
-        } else if (isMlsListing && candidate.mlsNumber) {
-          await supabase
-            .from("comparable_properties")
-            .update({
-              mls_number: candidate.mlsNumber,
-              distance_miles: candidate.distanceMiles ?? undefined,
-            })
-            .eq("id", comparablePropertyId)
-            .is("mls_number", null);
+        } else if (comparablePropertyId) {
+          // Enrich existing comps with any newly reviewed building facts (never invent).
+          const enrich = {
+            ...(isMlsListing && candidate.mlsNumber
+              ? { mls_number: candidate.mlsNumber }
+              : {}),
+            ...(candidate.distanceMiles != null
+              ? { distance_miles: candidate.distanceMiles }
+              : {}),
+            ...(candidate.yearBuilt != null ? { year_built: candidate.yearBuilt } : {}),
+            ...(candidate.stories != null ? { stories: candidate.stories } : {}),
+            ...(candidate.totalUnits != null ? { total_units: candidate.totalUnits } : {}),
+            ...(candidate.address?.postalCode
+              ? { postal_code: candidate.address.postalCode }
+              : {}),
+          };
+          if (Object.keys(enrich).length > 0) {
+            await supabase
+              .from("comparable_properties")
+              .update(enrich)
+              .eq("id", comparablePropertyId);
+          }
         }
       }
 
@@ -265,6 +293,16 @@ export async function POST(request: Request, context: RouteContext) {
         : isMlsListing
           ? "mls"
           : "rentometer";
+      const communityAmenities = [
+        ...stringList(candidate.communityAmenities),
+        ...(candidate.managementCompany
+          ? [`${candidate.managementCompany} community`]
+          : []),
+      ];
+      const unitAmenities = [
+        ...stringList(candidate.unitAmenities),
+        ...stringList(candidate.amenities),
+      ];
       const { data: unitData, error: unitDataError } = await supabase
         .from("comparable_unit_data")
         .upsert(
@@ -284,6 +322,8 @@ export async function POST(request: Request, context: RouteContext) {
             days_on_market: candidate.daysOnMarket ?? null,
             status: "approved",
             has_available_data: hasAvailableData,
+            community_amenities: communityAmenities,
+            unit_amenities: unitAmenities,
             notes: [body.reason, missingNote].filter(Boolean).join(" · "),
             source_document_id: extraction.source_document_id,
           },

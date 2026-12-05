@@ -47,6 +47,7 @@ export type AssembledComparable = {
   addressLine1: string;
   city: string;
   state: string;
+  postalCode: string | null;
   distanceMiles: number | null;
   matchTier: "strongest" | "moderate" | "context" | null;
   sourceType: string;
@@ -57,6 +58,14 @@ export type AssembledComparable = {
   sqftMax: number | null;
   psf: number | null;
   daysOnMarket: number | null;
+  yearBuilt: number | null;
+  stories: number | null;
+  totalUnits: number | null;
+  mlsNumber: string | null;
+  isActive: boolean;
+  communityAmenities: string[];
+  unitAmenities: string[];
+  listingUrl: string | null;
   notes: string | null;
   photoPaths: string[];
   includedInStats: boolean;
@@ -148,10 +157,14 @@ export type CanonicalReportPayload = {
     unitNumber: string;
     sqft: number | null;
     askingRent: number | null;
+    marketRent?: number | null;
     status: string;
     availableDate?: string | null;
+    notes?: string | null;
     incomplete?: boolean;
   }>;
+  /** Staff property notes (fees, price history cues) from property setup — never invented. */
+  propertyNotes?: string | null;
   pricing: {
     /** PKL-owned recommendation — Claude must not modify. */
     recommendedRentLow: number | null;
