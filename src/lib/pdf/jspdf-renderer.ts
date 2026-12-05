@@ -6,13 +6,14 @@ import { jsPdfImageFormat } from "@/lib/photos/load-for-pdf";
 import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
 import { money, num, psf } from "./format";
+import { getPklLogoDataUrl } from "./logo";
 
 type DocWithTable = jsPDF & { lastAutoTable?: { finalY: number } };
 
-const MARGIN = 48;
-const BEIGE = { r: 245, g: 236, b: 214 };
-const GOLD_INK = { r: 140, g: 105, b: 28 };
-const RULE = { r: 210, g: 216, b: 224 };
+const MARGIN = PDF_BRAND.marginPt;
+const BEIGE = PDF_BRAND.highlight;
+const GOLD_INK = PDF_BRAND.highlightInk;
+const RULE = PDF_BRAND.line;
 
 function formatPreparedDate(isoOrDate: string | null | undefined): string {
   if (!isoOrDate) return "";
@@ -89,11 +90,22 @@ function labelMatch(tier: string | null | undefined): string {
 }
 
 function drawSectionTitle(doc: jsPDF, title: string, y: number): number {
+  const pageWidth = doc.internal.pageSize.getWidth();
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(14);
+  doc.setFontSize(13);
   doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
   doc.text(title, MARGIN, y);
-  return y + 16;
+  const underlineY = y + 5;
+  doc.setDrawColor(RULE.r, RULE.g, RULE.b);
+  doc.setLineWidth(0.8);
+  doc.line(MARGIN, underlineY, pageWidth - MARGIN, underlineY);
+  return y + 18;
+}
+
+function matchTierColor(tier: string | null | undefined): { r: number; g: number; b: number } {
+  if (tier === "strongest") return PDF_BRAND.good;
+  if (tier === "moderate") return PDF_BRAND.moderate;
+  return PDF_BRAND.context;
 }
 
 function drawBullets(doc: DocWithTable, items: string[], x: number, y: number, maxW: number): number {
@@ -247,33 +259,52 @@ export function renderReportPdfWithJsPdf(opts: {
     y = 40;
   }
 
-  // --- Cover header (855 style: title left, company right — no solid navy banner) ---
+  // --- Cover header (855 gold: title + meta left, logo right, navy rule) ---
+  const logoUrl = getPklLogoDataUrl();
+  const logoW = 110;
+  const logoH = 45;
+  const titleMaxW = logoUrl ? contentW - logoW - 16 : contentW;
+
   doc.setFont("helvetica", "bold");
   doc.setFontSize(22);
   doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
   doc.text("Rental Pricing Analysis", MARGIN, y);
-  doc.setFontSize(8);
-  doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text(PDF_BRAND.company.toUpperCase(), pageWidth - MARGIN, y - 8, { align: "right" });
-  y += 22;
+
+  if (logoUrl) {
+    try {
+      doc.addImage(logoUrl, "PNG", pageWidth - MARGIN - logoW, y - 18, logoW, logoH);
+    } catch {
+      doc.setFontSize(8);
+      doc.text(PDF_BRAND.company.toUpperCase(), pageWidth - MARGIN, y - 8, { align: "right" });
+    }
+  } else {
+    doc.setFontSize(8);
+    doc.text(PDF_BRAND.company.toUpperCase(), pageWidth - MARGIN, y - 8, { align: "right" });
+  }
+  y += 20;
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(13);
   doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-  doc.text(
-    `${payload.property.name} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath`,
-    MARGIN,
-    y,
-  );
-  y += 14;
+  const subtitle = `${payload.property.name} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath`;
+  const subtitleLines = doc.splitTextToSize(subtitle, titleMaxW);
+  doc.text(subtitleLines, MARGIN, y);
+  y += subtitleLines.length * 14 + 2;
+
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
   const prepared = payload.report.preparedBy ?? PDF_BRAND.company;
   const meta = `${payload.property.addressLine1}, ${payload.property.city}, ${payload.property.state} ${payload.property.postalCode} · Prepared by ${prepared} · ${formatPreparedDate(payload.assembledAt) || `${payload.report.periodStart} – ${payload.report.periodEnd}`}`;
-  const metaLines = doc.splitTextToSize(meta, contentW);
+  const metaLines = doc.splitTextToSize(meta, titleMaxW);
   doc.text(metaLines, MARGIN, y);
-  y += metaLines.length * 11 + 14;
+  y += metaLines.length * 11 + 8;
+
+  // Navy header rule (matches gold HTML border-bottom: 3px solid navy)
+  doc.setDrawColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+  doc.setLineWidth(2.2);
+  doc.line(MARGIN, y, pageWidth - MARGIN, y);
+  y += 16;
 
   // Subject photos — only real embeds (1–3). Never paint empty placeholder grids.
   const subjectPaths = (
@@ -604,7 +635,8 @@ export function renderReportPdfWithJsPdf(opts: {
       doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
       doc.text(c.name, MARGIN, y);
       doc.setFontSize(8);
-      doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+      const tierColor = matchTierColor(c.matchTier);
+      doc.setTextColor(tierColor.r, tierColor.g, tierColor.b);
       doc.text(labelMatch(c.matchTier), pageWidth - MARGIN, y, { align: "right" });
       y += 12;
       doc.setFont("helvetica", "normal");
@@ -662,9 +694,9 @@ export function renderReportPdfWithJsPdf(opts: {
         doc.setFont("helvetica", "bold");
         doc.setFontSize(8);
         doc.setTextColor(
-          label === "Status" ? 22 : PDF_BRAND.ink.r,
-          label === "Status" ? 128 : PDF_BRAND.ink.g,
-          label === "Status" ? 62 : PDF_BRAND.ink.b,
+          label === "Status" ? PDF_BRAND.good.r : PDF_BRAND.ink.r,
+          label === "Status" ? PDF_BRAND.good.g : PDF_BRAND.ink.g,
+          label === "Status" ? PDF_BRAND.good.b : PDF_BRAND.ink.b,
         );
         doc.text(value, x, y + 23);
       });

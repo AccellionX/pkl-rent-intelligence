@@ -3,6 +3,7 @@ import { sectionsToPlainText } from "@/lib/reports/narrative-document";
 import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
 import { escapeHtml, money, num, psf, safeHttpUrl } from "./format";
+import { getPklLogoDataUrl } from "./logo";
 
 type CropMeta = {
   aspect: "3:2";
@@ -43,9 +44,41 @@ function splitAmenities(amenities: string[]): { inUnit: string[]; building: stri
   return { inUnit, building };
 }
 
+function labelSource(source: string): string {
+  const s = source.toLowerCase();
+  if (s.includes("rentometer")) return "Rentometer";
+  if (s.includes("hellodata") || s.includes("hello")) return "HelloData";
+  if (s.includes("mls")) return "MLS";
+  return source;
+}
+
+function matchClass(tier: string | null | undefined): string {
+  if (tier === "strongest") return "m-strongest";
+  if (tier === "moderate") return "m-moderate";
+  return "m-context";
+}
+
+function matchLabel(tier: string | null | undefined): string {
+  if (tier === "strongest") return "Strongest match";
+  if (tier === "moderate") return "Moderate match";
+  if (tier === "context") return "Context only";
+  return "—";
+}
+
+function formatPreparedDate(isoOrDate: string | null | undefined): string {
+  if (!isoOrDate) return "";
+  const d = new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return isoOrDate;
+  return d.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 /**
- * Server-side HTML twin of the 855 gold Letter layout (Playwright path).
- * Uses only assembly payload values — no independent calculations.
+ * HTML twin of the 855 Providence gold Letter layout (Playwright + preview).
+ * Colors/type match `gold-print.css` / the reference HTML PDF.
  */
 export function buildReportHtml(opts: {
   payload: CanonicalReportPayload;
@@ -54,6 +87,7 @@ export function buildReportHtml(opts: {
 }): string {
   const { payload, mode } = opts;
   const photos = opts.photoDataUrls ?? {};
+  const logo = getPklLogoDataUrl();
   const draftBanner =
     mode === "draft"
       ? `<div class="draft-banner">DRAFT / INCOMPLETE — Not a finalized owner report</div>`
@@ -119,44 +153,61 @@ export function buildReportHtml(opts: {
           : num(c.sqftMin ?? c.sqftMax);
       return `<tr>
         <td>${escapeHtml(c.name)}</td>
-        <td>Active</td>
-        <td>${escapeHtml(c.sourceType)}</td>
-        <td>${escapeHtml(c.matchTier ?? "—")}</td>
-        <td>${sqft}</td>
-        <td>${rent}</td>
-        <td>${psf(c.psf)}</td>
-        <td>${num(c.daysOnMarket)}</td>
-        <td>${c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"}</td>
+        <td><span class="status-active">Active</span></td>
+        <td>${escapeHtml(labelSource(c.sourceType))}</td>
+        <td><span class="match ${matchClass(c.matchTier)}">${escapeHtml(matchLabel(c.matchTier))}</span></td>
+        <td class="num">${sqft}</td>
+        <td class="num">${rent}</td>
+        <td class="num">${psf(c.psf)}</td>
+        <td class="num">${num(c.daysOnMarket)}</td>
+        <td class="num">${c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"}</td>
       </tr>`;
     })
     .join("");
 
-  const cropByPath = new Map(
-    photoRecords.map((p) => [p.storagePath, p.crop] as const),
-  );
-  const compCards = payload.comparables.approvedIncluded
-    .map((c) => {
-      const firstPhoto = c.photoPaths.find((p) => photos[p]);
-      const img = firstPhoto
-        ? `<div class="photo-row single">${croppedImg(photos[firstPhoto]!, cropByPath.get(firstPhoto) ?? null, "")}</div>`
-        : "";
-      return `<article class="comp-card avoid-break">
-        <div class="comp-head">
+  const cropByPath = new Map(photoRecords.map((p) => [p.storagePath, p.crop] as const));
+
+  const renderCompCard = (c: (typeof payload.comparables.approvedIncluded)[number]) => {
+    const firstPhoto = c.photoPaths.find((p) => photos[p]);
+    const img = firstPhoto
+      ? `<div class="strip single">${croppedImg(photos[firstPhoto]!, cropByPath.get(firstPhoto) ?? null, "")}</div>`
+      : "";
+    return `<article class="comp avoid-break">
+      <div class="comp-head">
+        <div>
           <h3>${escapeHtml(c.name)}</h3>
-          <span class="tier">${escapeHtml(c.matchTier ?? "")}</span>
+          <p class="addr">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)}${
+            c.distanceMiles != null ? ` · ${c.distanceMiles} mi` : ""
+          } · ${escapeHtml(labelSource(c.sourceType))} · Active</p>
         </div>
-        <p class="meta">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)} · ${c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"} · ${escapeHtml(c.sourceType)} · Active</p>
-        ${img}
-        <dl>
-          <div><dt>Status</dt><dd>Active</dd></div>
-          <div><dt>List rent</dt><dd>${money(c.monthlyRent)}</dd></div>
-          <div><dt>$ / sq ft</dt><dd>${psf(c.psf)}</dd></div>
-          <div><dt>DOM</dt><dd>${num(c.daysOnMarket)}</dd></div>
-        </dl>
-        <p>${escapeHtml(c.notes ?? "")}</p>
-      </article>`;
-    })
-    .join("");
+        <span class="match ${matchClass(c.matchTier)}">${escapeHtml(matchLabel(c.matchTier))}</span>
+      </div>
+      ${img}
+      <dl class="stats compact">
+        <div><dt>Status</dt><dd class="good">Active</dd></div>
+        <div><dt>Bed / bath</dt><dd>${payload.unitType.beds}/${payload.unitType.baths}</dd></div>
+        <div><dt>Sq ft</dt><dd>${
+          c.sqftMin != null && c.sqftMax != null && c.sqftMin !== c.sqftMax
+            ? `${c.sqftMin}–${c.sqftMax}`
+            : num(c.sqftMin ?? c.sqftMax)
+        }</dd></div>
+        <div><dt>List rent</dt><dd>${
+          c.rentMin != null && c.rentMax != null && c.rentMin !== c.rentMax
+            ? `${money(c.rentMin)}–${money(c.rentMax)}`
+            : money(c.monthlyRent)
+        }</dd></div>
+        <div><dt>$ / sq ft</dt><dd>${psf(c.psf)}</dd></div>
+        <div><dt>DOM</dt><dd>${num(c.daysOnMarket)}</dd></div>
+      </dl>
+      ${c.notes ? `<p class="note">${escapeHtml(c.notes)}</p>` : ""}
+    </article>`;
+  };
+
+  const strongest = payload.comparables.approvedIncluded.filter((c) => c.matchTier === "strongest");
+  const moderate = payload.comparables.approvedIncluded.filter((c) => c.matchTier === "moderate");
+  const context = payload.comparables.approvedIncluded.filter(
+    (c) => c.matchTier === "context" || !c.matchTier,
+  );
 
   const excluded = [
     ...payload.comparables.approvedExcludedFromStats.map(
@@ -175,7 +226,7 @@ export function buildReportHtml(opts: {
     ? `<section class="avoid-break">
         <h2>Weekly listing update — ${escapeHtml(latest.weekStart)} – ${escapeHtml(latest.weekEnd)}</h2>
         <p class="note">${escapeHtml(payload.weekly.scopeNote)}</p>
-        <table>
+        <table class="lft">
           <thead><tr><th>Metric</th><th>This week</th><th>Listing to date</th></tr></thead>
           <tbody>
             <tr><td>Zillow impressions</td><td>${num(latest.zillow.weekly.impressions)}</td><td>${num(latest.zillow.listingToDate.impressions)}</td></tr>
@@ -207,105 +258,263 @@ export function buildReportHtml(opts: {
     payload.narrative.document?.sections.suggestedActions?.trim() ||
     "Hold current asking while leads convert; step down only if applications stall.";
 
+  const prepared = payload.report.preparedBy ?? PDF_BRAND.company;
+  const preparedDate =
+    formatPreparedDate(payload.assembledAt) ||
+    `${payload.report.periodStart} – ${payload.report.periodEnd}`;
+
+  const chart = payload.pricing.chart;
+  const comps = chart.compMonthlyRents.filter((n) => Number.isFinite(n));
+  let scaleHtml = "";
+  if (comps.length > 0) {
+    const values = [
+      ...comps,
+      ...chart.subjectRents,
+      chart.rangeLow,
+      chart.rangeHigh,
+      chart.recommendedLow,
+      chart.recommendedHigh,
+    ].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+    const minV = Math.min(...values) * 0.95;
+    const maxV = Math.max(...values) * 1.05;
+    const span = Math.max(maxV - minV, 1);
+    const pct = (v: number) => `${(((v - minV) / span) * 100).toFixed(2)}%`;
+    const ticks = [0, 1, 2, 3, 4, 5].map((i) => {
+      const v = minV + (span * i) / 5;
+      return `<span class="tl" style="left:${pct(v)}">${money(Math.round(v))}</span>`;
+    });
+    const compTicks = comps
+      .map((v) => `<span class="tick" style="left:${pct(v)}"></span>`)
+      .join("");
+    const mkt =
+      chart.rangeLow != null && chart.rangeHigh != null
+        ? `<div class="mkt" style="left:${pct(chart.rangeLow)};width:${(((chart.rangeHigh - chart.rangeLow) / span) * 100).toFixed(2)}%"></div>`
+        : "";
+    const cur =
+      chart.recommendedLow != null && chart.recommendedHigh != null
+        ? `<div class="cur" style="left:${pct(chart.recommendedLow)};width:${Math.max((((chart.recommendedHigh - chart.recommendedLow) / span) * 100), 1.2).toFixed(2)}%"><span>Recommended: ${money(chart.recommendedLow).replace("$", "")}–${money(chart.recommendedHigh).replace("$", "")}</span></div>`
+        : "";
+    scaleHtml = `<div class="scale"><div class="axis"></div>${mkt}${compTicks}${cur}${ticks.join("")}</div>
+      <p class="legend-line">Navy bar: recommended asking rent. Outlined box: full comparable range (${money(chart.rangeLow)}–${money(chart.rangeHigh)}). Grey ticks: each comparable.</p>`;
+  }
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <title>${escapeHtml(payload.report.title)}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
 <style>
-  @page { size: letter; margin: 0.55in; }
-  body { font-family: Helvetica, Arial, sans-serif; color: rgb(${PDF_BRAND.ink.r},${PDF_BRAND.ink.g},${PDF_BRAND.ink.b}); font-size: 10.5pt; margin: 0; }
-  .draft-banner { background: #fff3cd; color: #7a5b00; padding: 8px 16px; font-weight: 700; text-align: center; border-bottom: 1px solid #e0c35a; }
-  .top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
-  .top h1 { font-size: 22pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); margin: 0; }
-  .company { font-size: 8pt; font-weight: 700; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); letter-spacing: .04em; }
-  .subtitle { font-size: 13pt; font-weight: 700; margin: 4px 0; }
-  .meta { color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); font-size: 9pt; }
-  h2 { font-size: 13pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); margin: 18px 0 8px; page-break-after: avoid; }
-  h3 { font-size: 11pt; margin: 12px 0 6px; page-break-after: avoid; }
-  .photo-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 10px 0; max-width: 100%; }
-  .photo-row.single { grid-template-columns: minmax(140px, 240px); }
-  .photo-row img, .crop-frame { width: 100%; height: 110px; object-fit: cover; }
-  .crop-frame { position: relative; overflow: hidden; aspect-ratio: 3 / 2; background: #eef1f5; }
-  .crop-frame img { position: absolute; max-width: none; object-fit: fill; }
-  .photo-placeholder { background: #eef1f5; border: 1px dashed #b8c0cc; color: #6b7287; min-height: 110px; display: flex; align-items: center; justify-content: center; font-size: 9pt; }
-  .stats-strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; background: rgb(${PDF_BRAND.surface.r},${PDF_BRAND.surface.g},${PDF_BRAND.surface.b}); padding: 10px; border-radius: 4px; }
-  .stats-strip span { display: block; font-size: 7pt; color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); }
-  .stats-strip strong { font-size: 10pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); }
-  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 12px; }
-  .rec { background: #f5ecd6; padding: 14px 16px; border-radius: 4px; margin: 8px 0 12px; }
-  .rec .range { font-size: 16pt; font-weight: 700; color: #8c691c; }
-  .rec .hold { font-size: 9pt; color: #8c691c; margin-top: 4px; }
-  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0; background: rgb(${PDF_BRAND.surface.r},${PDF_BRAND.surface.g},${PDF_BRAND.surface.b}); padding: 10px; border-radius: 4px; }
-  .kpi span { display: block; font-size: 7pt; color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); }
-  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 9pt; }
-  th { background: rgb(${PDF_BRAND.surface.r},${PDF_BRAND.surface.g},${PDF_BRAND.surface.b}); color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); text-align: left; padding: 6px; border-bottom: 1px solid #d2d8e0; }
-  td { padding: 6px; border-bottom: 1px solid #e6eaf0; }
-  .comp-card { border-bottom: 1px solid #e6eaf0; padding: 10px 0 14px; margin-bottom: 8px; }
-  .comp-head { display: flex; justify-content: space-between; align-items: baseline; }
-  .tier { font-size: 9pt; color: rgb(${PDF_BRAND.navy.r},${PDF_BRAND.navy.g},${PDF_BRAND.navy.b}); font-weight: 700; }
+  :root {
+    --navy: #15224B;
+    --navy-2: #2A3A6E;
+    --grey: #6F737A;
+    --grey-2: #A3A7AE;
+    --line: #DDE0E5;
+    --band: #F2F4F7;
+    --paper: #FFFFFF;
+    --ink: #1B1D22;
+    --hl: #F5EFE0;
+    --hl-ink: #5C4512;
+    --good: #2E6E52;
+    --mod: #7A5A1A;
+    --ctx: #6F737A;
+  }
+  @page { size: letter; margin: 0.55in 0.6in 0.65in 0.6in; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 400 10.5pt/1.45 "Source Sans 3", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .draft-banner {
+    background: #fff3cd; color: #7a5b00; padding: 6px 12px;
+    font-weight: 700; text-align: center; border-bottom: 1px solid #e0c35a; margin: -0.1in -0.1in 12px;
+  }
+  header.doc {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+    padding-bottom: 12px; border-bottom: 3px solid var(--navy); margin-bottom: 10px;
+  }
+  header.doc .titles h1 {
+    margin: 0; font-size: 22pt; line-height: 1.1; font-weight: 700; color: var(--navy);
+  }
+  header.doc .sub {
+    margin: 6px 0 0; font-size: 12.5pt; font-weight: 700; color: var(--ink);
+  }
+  header.doc .meta {
+    margin: 4px 0 0; color: var(--grey); font-size: 8.5pt;
+  }
+  header.doc img.logo { height: 48px; width: auto; display: block; }
+  h2 {
+    font-size: 13pt; font-weight: 700; color: var(--navy);
+    margin: 22px 0 10px; padding-bottom: 5px; border-bottom: 1px solid var(--line);
+    page-break-after: avoid; break-after: avoid;
+  }
+  h3 { font-size: 11pt; margin: 12px 0 6px; font-weight: 700; color: var(--ink); page-break-after: avoid; }
+  h4 { font-size: 10pt; margin: 0 0 4px; color: var(--navy); }
+  p { margin: 0 0 8px; }
+  ul { margin: 0; padding-left: 16px; }
+  li { margin: 2px 0; }
+  a { color: var(--navy); }
+  .strip {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 12px;
+  }
+  .strip.single { grid-template-columns: minmax(140px, 240px); }
+  .strip img, .crop-frame {
+    width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 3px; display: block;
+    background: var(--band);
+  }
+  .crop-frame { position: relative; overflow: hidden; }
+  .crop-frame img { position: absolute; max-width: none; object-fit: fill; height: auto; aspect-ratio: auto; }
+  dl.stats {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 0;
+    margin: 10px 0 14px; background: var(--band); border-radius: 4px; padding: 10px 12px;
+  }
+  dl.stats.compact { grid-template-columns: repeat(6, 1fr); margin: 8px 0; }
+  dl.stats div { padding: 2px 6px 2px 0; }
+  dl.stats dt { font-size: 7pt; color: var(--grey); margin: 0; font-weight: 600; }
+  dl.stats dd { margin: 1px 0 0; font-size: 10.5pt; font-weight: 700; color: var(--ink); }
+  dl.stats dd.hl, dl.stats dd.good { color: var(--navy); }
+  dl.stats dd.good { color: var(--good); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; font-size: 9.5pt; margin-bottom: 6px; }
+  .fee { font-size: 8.5pt; color: var(--grey); font-style: italic; margin-top: 6px; }
+  .rec {
+    background: var(--hl); color: var(--hl-ink); padding: 14px 16px; border-radius: 4px; margin: 0 0 12px;
+  }
+  .rec .big {
+    font-size: 18pt; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; color: inherit; margin: 0;
+  }
+  .rec p { margin: 6px 0 0; color: inherit; font-size: 9.5pt; }
+  .kpis {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 16px;
+  }
+  .kpi { background: var(--band); padding: 10px 12px; border-radius: 4px; }
+  .kpi b { display: block; font-size: 13pt; font-weight: 700; color: var(--navy); line-height: 1.1; }
+  .kpi span { font-size: 7pt; color: var(--grey); display: block; margin-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.5pt; margin: 6px 0 14px; }
+  th, td { text-align: left; padding: 6px 7px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--grey); font-size: 7.5pt; }
+  tbody tr:last-child td { border-bottom: 2px solid var(--navy); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .status-active { color: var(--good); font-weight: 700; }
+  .match {
+    white-space: nowrap; font-size: 7.5pt; font-weight: 600;
+    padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor;
+  }
+  .m-strongest { color: var(--good); }
+  .m-moderate { color: var(--mod); }
+  .m-context { color: var(--ctx); }
+  .comp { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .comp:last-child { border-bottom: 0; }
+  .comp-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+  .comp h3 { margin: 0; font-size: 11pt; color: var(--ink); }
+  .addr { color: var(--grey); font-size: 8.5pt; margin: 2px 0 0; }
+  .note { font-size: 9pt; color: var(--grey); font-style: italic; margin-top: 8px; }
   .avoid-break { break-inside: avoid; page-break-inside: avoid; }
-  .note { color: rgb(${PDF_BRAND.muted.r},${PDF_BRAND.muted.g},${PDF_BRAND.muted.b}); font-size: 9pt; }
-  footer.page-foot { margin-top: 24px; padding-top: 8px; border-top: 1px solid #d2d8e0; text-align: center; font-size: 8pt; color: #8a93a3; }
+  .scale { position: relative; height: 88px; margin: 18px 0 4px; }
+  .scale .axis { position: absolute; left: 0; right: 0; top: 48px; height: 2px; background: var(--grey-2); }
+  .scale .tick { position: absolute; top: 40px; height: 18px; width: 2px; margin-left: -1px; background: var(--grey); border-radius: 1px; }
+  .scale .tl { position: absolute; top: 62px; transform: translateX(-50%); font-size: 7pt; color: var(--grey); }
+  .scale .cur { position: absolute; top: 16px; height: 20px; background: var(--navy); border-radius: 3px; opacity: .95; }
+  .scale .cur span {
+    position: absolute; top: -16px; left: 0; white-space: nowrap;
+    font-size: 8pt; font-weight: 600; color: var(--navy);
+  }
+  .scale .mkt {
+    position: absolute; top: 42px; height: 12px; border: 1.5px solid var(--navy);
+    border-radius: 3px; box-sizing: border-box; background: transparent;
+  }
+  .legend-line { font-size: 8pt; color: var(--grey); margin: 0 0 10px; }
+  footer.page-foot {
+    margin-top: 28px; padding-top: 8px; border-top: 1px solid var(--line);
+    text-align: center; font-size: 7.5pt; color: var(--grey);
+  }
 </style>
 </head>
 <body>
 ${draftBanner}
 <main>
-  <div class="top">
-    <h1>Rental Pricing Analysis</h1>
-    <div class="company">${escapeHtml(PDF_BRAND.company.toUpperCase())}</div>
-  </div>
-  <div class="subtitle">${escapeHtml(payload.property.name)} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath</div>
-  <p class="meta">${escapeHtml(payload.property.addressLine1)}, ${escapeHtml(payload.property.city)}, ${escapeHtml(payload.property.state)} ${escapeHtml(payload.property.postalCode)} · Prepared by ${escapeHtml(payload.report.preparedBy ?? PDF_BRAND.company)} · ${escapeHtml(payload.report.periodStart)} – ${escapeHtml(payload.report.periodEnd)}</p>
-
-  ${subjectPhotosHtml ? `<div class="photo-row">${subjectPhotosHtml}</div>` : ""}
+  <header class="doc">
+    <div class="titles">
+      <h1>Rental Pricing Analysis</h1>
+      <div class="sub">${escapeHtml(payload.property.name)} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath</div>
+      <p class="meta">${escapeHtml(payload.property.addressLine1)}, ${escapeHtml(payload.property.city)}, ${escapeHtml(payload.property.state)} ${escapeHtml(payload.property.postalCode)} · Prepared by ${escapeHtml(prepared)} · ${escapeHtml(preparedDate)}</p>
+    </div>
+    ${logo ? `<img class="logo" src="${logo}" alt="${escapeHtml(PDF_BRAND.company)}" />` : `<div class="company">${escapeHtml(PDF_BRAND.company.toUpperCase())}</div>`}
+  </header>
 
   <h2>Subject property</h2>
-  <div class="stats-strip">
-    <div><span>Built</span><strong>${num(payload.property.yearBuilt)}</strong></div>
-    <div><span>Units / stories</span><strong>${num(payload.property.unitCount)} / ${num(payload.property.stories)}</strong></div>
-    <div><span>Bed / bath</span><strong>${payload.unitType.beds}/${payload.unitType.baths}</strong></div>
-    <div><span>Sq ft</span><strong>${num(subjectSqft)}</strong></div>
-    <div><span>Current asking rent</span><strong>${money(subjectAsking)}</strong></div>
-    <div><span>Days on market</span><strong>${num(subjectDom)}</strong></div>
-  </div>
-  <div class="two-col">
+  ${subjectPhotosHtml ? `<div class="strip">${subjectPhotosHtml}</div>` : ""}
+  <dl class="stats">
+    <div><dt>Built</dt><dd>${num(payload.property.yearBuilt)}</dd></div>
+    <div><dt>Units / stories</dt><dd>${num(payload.property.unitCount)} / ${num(payload.property.stories)}</dd></div>
+    <div><dt>Bed / bath</dt><dd>${payload.unitType.beds}/${payload.unitType.baths}</dd></div>
+    <div><dt>Sq ft</dt><dd>${num(subjectSqft)}</dd></div>
+    <div><dt>Current asking rent</dt><dd class="hl">${money(subjectAsking)}</dd></div>
+    <div><dt>Days on market</dt><dd>${num(subjectDom)}</dd></div>
+  </dl>
+  <div class="two">
     <div>
-      <h3>In-unit</h3>
+      <h4>In-unit</h4>
       <ul>${(inUnit.length ? inUnit : ["—"]).map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>
     </div>
     <div>
-      <h3>Building</h3>
+      <h4>Building</h4>
       <ul>${(building.length ? building : ["—"]).map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>
-      <h3>Where it is listed</h3>
+      <h4 style="margin-top:12px">Where it is listed</h4>
       <ul>${listingLinks || "<li>No listing links on file</li>"}</ul>
     </div>
   </div>
 
   <h2>Unit currently available</h2>
-  <table><thead><tr><th>Unit</th><th>Bed / bath</th><th>Sq ft</th><th>Available</th><th>Asking rent</th><th>$ / sq ft</th></tr></thead><tbody>${unitsRows || "<tr><td colspan=6>No available units</td></tr>"}</tbody></table>
+  <table>
+    <thead>
+      <tr>
+        <th>Unit</th><th>Bed / bath</th><th class="num">Sq ft</th><th>Available</th>
+        <th class="num">Asking rent</th><th class="num">$ / sq ft</th>
+      </tr>
+    </thead>
+    <tbody>${unitsRows || "<tr><td colspan=6>No available units</td></tr>"}</tbody>
+  </table>
 
   <h2>Our recommendation</h2>
   <div class="rec avoid-break">
-    <div class="range">${money(payload.pricing.recommendedRentLow)} – ${money(payload.pricing.recommendedRentHigh)} / month</div>
-    <div class="hold">${escapeHtml(holdLine)}</div>
+    <p class="big">${money(payload.pricing.recommendedRentLow)} – ${money(payload.pricing.recommendedRentHigh)} / month</p>
+    <p>${escapeHtml(holdLine)}</p>
   </div>
   <p>${escapeHtml(narrative)}</p>
+  ${scaleHtml}
   <div class="kpis">
-    <div class="kpi"><span>Blended average rent, ${stats.eligibleGroupedCount} comps</span><strong>${money(stats.blendedAverageRent)}</strong></div>
-    <div class="kpi"><span>Average rent per sq ft</span><strong>${psf(stats.averagePsf)}</strong></div>
-    <div class="kpi"><span>Comparable rent range</span><strong>${money(stats.rangeLow)}–${money(stats.rangeHigh)}</strong></div>
-    <div class="kpi"><span>Subject’s current asking</span><strong>${money(subjectAsking)}</strong></div>
+    <div class="kpi"><span>Blended average rent, ${stats.eligibleGroupedCount} comps</span><b>${money(stats.blendedAverageRent)}</b></div>
+    <div class="kpi"><span>Average rent per sq ft</span><b>${psf(stats.averagePsf)}</b></div>
+    <div class="kpi"><span>Comparable rent range</span><b>${money(stats.rangeLow)}–${money(stats.rangeHigh)}</b></div>
+    <div class="kpi"><span>Subject’s current asking</span><b>${money(subjectAsking)}</b></div>
   </div>
 
   <h2>The comparables side by side</h2>
-  <table><thead><tr><th>Property</th><th>Status</th><th>Source</th><th>Match</th><th>Sq ft</th><th>List rent</th><th>$/sf</th><th>DOM</th><th>Dist</th></tr></thead><tbody>${compsTable || "<tr><td colspan=9>No eligible approved comps</td></tr>"}</tbody></table>
+  <table>
+    <thead>
+      <tr>
+        <th>Property</th><th>Status</th><th>Source</th><th>Match</th>
+        <th class="num">Sq ft</th><th class="num">List rent</th><th class="num">$/sf</th>
+        <th class="num">DOM</th><th class="num">Dist</th>
+      </tr>
+    </thead>
+    <tbody>${compsTable || "<tr><td colspan=9>No eligible approved comps</td></tr>"}</tbody>
+  </table>
   <h3>How we chose comparables</h3>
   <ul>${payload.comparables.methodology.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>
 
   <h2>Comparable properties</h2>
-  ${compCards || "<p>No approved comparable cards.</p>"}
+  ${strongest.length ? `<h3>Strongest matches</h3>${strongest.map(renderCompCard).join("")}` : ""}
+  ${moderate.length ? `<h3>Moderate matches</h3>${moderate.map(renderCompCard).join("")}` : ""}
+  ${context.length ? `<h3>Context only</h3>${context.map(renderCompCard).join("")}` : ""}
+  ${!payload.comparables.approvedIncluded.length ? "<p>No approved comparable cards.</p>" : ""}
 
   <h2>Reviewed and excluded</h2>
   <ul>${excluded.join("") || "<li>None listed</li>"}</ul>

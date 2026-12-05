@@ -3,22 +3,22 @@ import type { PdfMode } from "./finalization";
 import { buildReportHtml } from "./html-template";
 
 /**
- * Optional Playwright HTML→PDF path.
- * Not assumed available on the default web service. Prefer a Railway worker in production:
- * see docs in TASK_10_PDF_GENERATION_REPORT.md.
- *
- * Enable locally with PDF_RENDERER=playwright and playwright installed.
+ * Playwright HTML→PDF path — closest visual match to the 855 gold sample.
+ * Prefer this when Chromium is installed (local / Railway worker).
+ * jsPDF remains the serverless fallback.
  */
 export async function renderReportPdfWithPlaywright(opts: {
   payload: CanonicalReportPayload;
   mode: PdfMode;
   photoDataUrls?: Record<string, string>;
+  /** When true, skip the PDF_RENDERER=playwright env gate (used by auto mode). */
+  allowWhenAuto?: boolean;
 }): Promise<{ bytes: Uint8Array; pageCount: number; engine: "playwright" }> {
-  if (process.env.PDF_RENDERER !== "playwright") {
+  if (!opts.allowWhenAuto && process.env.PDF_RENDERER !== "playwright") {
     throw new Error("Playwright renderer disabled (set PDF_RENDERER=playwright)");
   }
 
-  // Dynamic import via Function so TypeScript does not require the optional package.
+  // Hide from bundlers so the web service can ship without Chromium.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let playwrightMod: any;
   try {
@@ -26,10 +26,19 @@ export async function renderReportPdfWithPlaywright(opts: {
       m: string,
     ) => Promise<unknown>;
     playwrightMod = await dynamicImport("playwright");
-  } catch {
-    throw new Error(
-      "playwright package is not installed — use jsPDF renderer or a Railway worker",
-    );
+  } catch (err) {
+    // Vitest/CJS sometimes rejects Function-import; fall back to createRequire.
+    try {
+      const { createRequire } = await import("node:module");
+      const { join } = await import("node:path");
+      playwrightMod = createRequire(join(process.cwd(), "package.json"))("playwright");
+    } catch {
+      throw new Error(
+        `playwright package is not installed — use jsPDF renderer or a Railway worker (${
+          err instanceof Error ? err.message : "import failed"
+        })`,
+      );
+    }
   }
 
   const html = buildReportHtml({
@@ -41,13 +50,13 @@ export async function renderReportPdfWithPlaywright(opts: {
   const browser = await playwrightMod.chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "load" });
+    // networkidle lets Google Fonts (Source Sans 3) finish loading for print fidelity
+    await page.setContent(html, { waitUntil: "networkidle", timeout: 60_000 });
     const pdfBuffer = await page.pdf({
       format: "Letter",
       printBackground: true,
-      margin: { top: "0.55in", bottom: "0.55in", left: "0.55in", right: "0.55in" },
+      margin: { top: "0.55in", bottom: "0.65in", left: "0.6in", right: "0.6in" },
     });
-    // Page count unknown without parsing; callers may inspect via unpdf.
     return {
       bytes: new Uint8Array(pdfBuffer),
       pageCount: -1,

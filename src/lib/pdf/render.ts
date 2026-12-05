@@ -12,10 +12,16 @@ export type RenderedReportPdf = {
   htmlPreview: string;
 };
 
+function rendererMode(): "jspdf" | "playwright" | "auto" {
+  const raw = (process.env.PDF_RENDERER ?? "auto").trim().toLowerCase();
+  if (raw === "playwright" || raw === "jspdf" || raw === "auto") return raw;
+  return "auto";
+}
+
 /**
  * Render a branded PDF from the canonical assembly payload.
- * Default engine: jsPDF (Railway-compatible, no browser binaries).
- * Optional: PDF_RENDERER=playwright when Chromium is available (local/Railway worker).
+ * Default: auto — Playwright HTML twin when Chromium is available, else jsPDF.
+ * Set PDF_RENDERER=playwright|jspdf to force one engine.
  */
 export async function renderCanonicalReportPdf(opts: {
   payload: CanonicalReportPayload;
@@ -33,20 +39,29 @@ export async function renderCanonicalReportPdf(opts: {
     photoDataUrls: opts.photoDataUrls,
   });
 
-  if (process.env.PDF_RENDERER === "playwright") {
-    const { renderReportPdfWithPlaywright } = await import("./playwright-renderer");
-    const result = await renderReportPdfWithPlaywright({
-      payload: opts.payload,
-      mode: opts.mode,
-      photoDataUrls: opts.photoDataUrls,
-    });
-    return {
-      bytes: result.bytes,
-      pageCount: result.pageCount,
-      engine: "playwright",
-      mode: opts.mode,
-      htmlPreview,
-    };
+  const mode = rendererMode();
+  const tryPlaywright = mode === "playwright" || mode === "auto";
+
+  if (tryPlaywright) {
+    try {
+      const { renderReportPdfWithPlaywright } = await import("./playwright-renderer");
+      const result = await renderReportPdfWithPlaywright({
+        payload: opts.payload,
+        mode: opts.mode,
+        photoDataUrls: opts.photoDataUrls,
+        allowWhenAuto: mode === "auto",
+      });
+      return {
+        bytes: result.bytes,
+        pageCount: result.pageCount,
+        engine: "playwright",
+        mode: opts.mode,
+        htmlPreview,
+      };
+    } catch (err) {
+      if (mode === "playwright") throw err;
+      // auto: fall through to jsPDF
+    }
   }
 
   const result = renderReportPdfWithJsPdf({
