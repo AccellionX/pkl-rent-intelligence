@@ -107,6 +107,12 @@ function makeDrivePort(overrides: Partial<GoogleDrivePort> = {}): GoogleDrivePor
       parents: [parentId],
       trashed: false,
     }),
+    ensureWorkspaceShare: async () => ({
+      shared: true,
+      alreadyShared: false,
+      domain: "pklmanagement.com",
+      role: "writer",
+    }),
     findFileByAppProperty: async () => null,
     findFileByName: async () => null,
     uploadPdf: async (input) => ({

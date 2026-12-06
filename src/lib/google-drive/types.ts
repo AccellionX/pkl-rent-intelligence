@@ -31,6 +31,13 @@ export type DriveUploadResult = DriveFileMeta & {
   verified: boolean;
 };
 
+export type DriveWorkspaceShareResult = {
+  shared: boolean;
+  alreadyShared: boolean;
+  domain: string | null;
+  role: string | null;
+};
+
 /** Injectable Drive port — production uses googleapis; tests use mocks. */
 export interface GoogleDrivePort {
   getAboutUser(): Promise<{ emailAddress: string | null }>;
@@ -40,6 +47,11 @@ export interface GoogleDrivePort {
     parentId: string;
     name: string;
   }): Promise<DriveFolderMeta>;
+  /**
+   * Ensure the configured Google Workspace domain can open this folder/file.
+   * Idempotent — safe to call on create and on later status checks.
+   */
+  ensureWorkspaceShare(fileId: string): Promise<DriveWorkspaceShareResult>;
   findFileByAppProperty(opts: {
     folderId: string;
     key: string;

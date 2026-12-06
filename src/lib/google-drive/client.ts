@@ -3,14 +3,34 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { google } from "googleapis";
 import { Readable } from "node:stream";
-import { assertGoogleDriveConfigured, getGoogleDriveConfig } from "@/lib/google-drive/config";
+import {
+  assertGoogleDriveConfigured,
+  getGoogleDriveConfig,
+  type GoogleDriveShareRole,
+} from "@/lib/google-drive/config";
 import type {
   DriveFileMeta,
   DriveFolderMeta,
   DriveUploadInput,
   DriveUploadResult,
+  DriveWorkspaceShareResult,
   GoogleDrivePort,
 } from "@/lib/google-drive/types";
+
+const ROLE_RANK: Record<string, number> = {
+  reader: 1,
+  commenter: 2,
+  writer: 3,
+  fileOrganizer: 4,
+  organizer: 5,
+  owner: 6,
+};
+
+function roleAtLeast(current: string | null | undefined, needed: GoogleDriveShareRole): boolean {
+  const have = ROLE_RANK[current ?? ""] ?? 0;
+  const want = ROLE_RANK[needed] ?? 0;
+  return have >= want;
+}
 
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 const PDF_MIME = "application/pdf";
@@ -114,7 +134,93 @@ export function createGoogleDriveClient(): GoogleDrivePort {
         fields: "id,name,trashed,parents,webViewLink",
         supportsAllDrives: true,
       });
-      return mapFolder(res.data);
+      const folder = mapFolder(res.data);
+      // Best-effort: every new folder must be open to the PKL workspace, not only the OAuth owner.
+      try {
+        await this.ensureWorkspaceShare(folder.id);
+      } catch {
+        // Folders remain usable by the connected account; status/repair paths retry share.
+      }
+      return folder;
+    },
+
+    async ensureWorkspaceShare(fileId: string): Promise<DriveWorkspaceShareResult> {
+      const { shareDomain, shareRole } = getGoogleDriveConfig();
+      if (!shareDomain) {
+        return { shared: false, alreadyShared: false, domain: null, role: null };
+      }
+
+      const listed = await drive.permissions.list({
+        fileId,
+        fields: "permissions(id,type,role,domain)",
+        supportsAllDrives: true,
+        pageSize: 100,
+      });
+      const existing = (listed.data.permissions ?? []).find(
+        (p) =>
+          p.type === "domain" &&
+          (p.domain ?? "").toLowerCase() === shareDomain.toLowerCase(),
+      );
+
+      if (existing?.id && roleAtLeast(existing.role, shareRole)) {
+        return {
+          shared: true,
+          alreadyShared: true,
+          domain: shareDomain,
+          role: existing.role ?? shareRole,
+        };
+      }
+
+      if (existing?.id && !roleAtLeast(existing.role, shareRole)) {
+        await drive.permissions.update({
+          fileId,
+          permissionId: existing.id,
+          requestBody: { role: shareRole },
+          supportsAllDrives: true,
+        });
+        return {
+          shared: true,
+          alreadyShared: false,
+          domain: shareDomain,
+          role: shareRole,
+        };
+      }
+
+      try {
+        await drive.permissions.create({
+          fileId,
+          sendNotificationEmail: false,
+          supportsAllDrives: true,
+          requestBody: {
+            type: "domain",
+            role: shareRole,
+            domain: shareDomain,
+            allowFileDiscovery: true,
+          },
+        });
+      } catch (error) {
+        // Concurrent create or already-present ACL.
+        const status =
+          error && typeof error === "object" && "code" in error
+            ? Number((error as { code?: number }).code)
+            : null;
+        const message =
+          error instanceof Error
+            ? error.message
+            : error && typeof error === "object" && "message" in error
+              ? String((error as { message?: unknown }).message ?? "")
+              : "";
+        if (status !== 409 && !/already|duplicate|exists/i.test(message)) {
+          throw error;
+        }
+      }
+
+      return {
+        shared: true,
+        alreadyShared: false,
+        domain: shareDomain,
+        role: shareRole,
+      };
     },
 
     async findFileByAppProperty({ folderId, key, value }) {
@@ -213,7 +319,12 @@ export function createGoogleDriveClient(): GoogleDrivePort {
         (created.size == null || created.size === input.bytes.byteLength) &&
         Boolean(created.id);
 
-      // Never set public permissions — leave private to Drive ACLs.
+      // Workspace domain share only — never public/"anyone with the link".
+      try {
+        await this.ensureWorkspaceShare(created.id);
+      } catch {
+        // Folder-level domain share usually covers children; retry on status checks.
+      }
       return { ...created, created: true, verified };
     },
 

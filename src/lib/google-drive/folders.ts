@@ -47,6 +47,18 @@ async function orgHasDriveColumns(supabase: Client): Promise<boolean> {
   return false;
 }
 
+/** Best-effort domain share for the PKL Google Workspace (non-fatal). */
+async function ensureWorkspaceShareQuiet(
+  port: GoogleDrivePort,
+  folderId: string,
+): Promise<void> {
+  try {
+    await port.ensureWorkspaceShare(folderId);
+  } catch {
+    // Connected account can still use the folder; later status checks retry.
+  }
+}
+
 export async function getOrganizationDriveStatus(
   supabase: Client,
   organizationId: string,
@@ -89,6 +101,7 @@ export async function getOrganizationDriveStatus(
         } else {
           rootFolderName = folder.name;
           connectionError = null;
+          await ensureWorkspaceShareQuiet(port, folder.id);
         }
       }
       checkedAt = new Date().toISOString();
@@ -153,6 +166,7 @@ export async function setOrganizationDriveRoot(opts: {
   if (folder.trashed) {
     throw validationError("That Drive folder is in the trash.");
   }
+  await ensureWorkspaceShareQuiet(port, folder.id);
 
   const { error } = await opts.supabase
     .from("organizations")
@@ -308,6 +322,7 @@ async function verifyPropertyFolderAccess(opts: {
       };
     }
     const verifiedAt = new Date().toISOString();
+    await ensureWorkspaceShareQuiet(port, folder.id);
     if (opts.persist) {
       await opts.supabase
         .from("properties")
@@ -356,6 +371,8 @@ export async function associatePropertyDriveFolder(opts: {
   if (folder.trashed) {
     throw validationError("That Drive folder is in the trash.");
   }
+
+  await ensureWorkspaceShareQuiet(port, folder.id);
 
   const verifiedAt = new Date().toISOString();
   const { error } = await opts.supabase
