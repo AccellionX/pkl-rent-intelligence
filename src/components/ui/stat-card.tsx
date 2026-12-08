@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { type LucideIcon } from "lucide-react";
 import { Card, CardContent } from "./card";
 import { cn } from "@/lib/utils";
@@ -8,15 +9,23 @@ export function StatCard({
   hint,
   icon: Icon,
   trend,
+  href,
 }: {
   label: string;
   value: string;
   hint?: string;
   icon: LucideIcon;
   trend?: { label: string; positive?: boolean };
+  /** When set, the whole card is a navigation target. */
+  href?: string;
 }) {
-  return (
-    <Card className="overflow-hidden transition-shadow hover:shadow-md">
+  const body = (
+    <Card
+      className={cn(
+        "overflow-hidden transition-shadow hover:shadow-md",
+        href && "cursor-pointer focus-within:ring-2 focus-within:ring-navy/30",
+      )}
+    >
       <CardContent className="p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -44,5 +53,12 @@ export function StatCard({
         </div>
       </CardContent>
     </Card>
+  );
+
+  if (!href) return body;
+  return (
+    <Link href={href} className="block rounded-xl outline-none" aria-label={label}>
+      {body}
+    </Link>
   );
 }

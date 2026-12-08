@@ -49,7 +49,7 @@ export async function GET(request: Request) {
       supabase
         .from("report_runs")
         .select(
-          "id, title, status, property_id, period_start, period_end, updated_at, created_at, properties(name)",
+          "id, title, status, property_id, unit_type_id, period_start, period_end, updated_at, created_at, properties(name)",
         )
         .eq("organization_id", orgId)
         .order("updated_at", { ascending: false })
@@ -99,6 +99,7 @@ export async function GET(request: Request) {
           title: r.title,
           status: r.status,
           propertyId: r.property_id,
+          unitTypeId: r.unit_type_id,
           propertyName: prop?.name ?? "Property",
           periodStart: r.period_start,
           periodEnd: r.period_end,

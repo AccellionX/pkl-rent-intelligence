@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LiveAuthGate } from "@/components/live/live-auth-gate";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
+import { hrefForReportStep } from "@/lib/reports/guided-workflow";
 import { labelReportStatus } from "@/lib/ui/status-labels";
 import { apiErrorMessage, toUserFacingError } from "@/lib/ui/user-facing-error";
 import { formatNumber } from "@/lib/utils";
@@ -37,6 +38,7 @@ type DashboardData = {
     title: string;
     status: string;
     propertyId: string;
+    unitTypeId?: string | null;
     propertyName: string;
     periodStart: string;
     periodEnd: string;
@@ -157,6 +159,7 @@ function LiveDashboardInner({
                 value={formatNumber(data.counts.draftReports)}
                 hint={`${formatNumber(data.counts.awaitingReview)} awaiting review`}
                 icon={FileText}
+                href="/reports"
               />
               <StatCard
                 label="Source documents"
@@ -193,7 +196,16 @@ function LiveDashboardInner({
                         <div className="flex items-center gap-2">
                           {statusBadge(r.status)}
                           <Button asChild size="sm" variant="outline">
-                            <Link href={`/buildings/${r.propertyId}/pricing`}>Open</Link>
+                            <Link
+                              href={hrefForReportStep({
+                                propertyId: r.propertyId,
+                                stepId: "pricing",
+                                reportRunId: r.id,
+                                unitTypeId: r.unitTypeId,
+                              })}
+                            >
+                              Open
+                            </Link>
                           </Button>
                         </div>
                       </div>

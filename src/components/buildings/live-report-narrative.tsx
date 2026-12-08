@@ -1,8 +1,9 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2 } from "lucide-react";
+import { ArrowRight, Building2 } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { GuidedReportChrome } from "@/components/buildings/guided-report-chrome";
@@ -15,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
+import { hrefForReportStep } from "@/lib/reports/guided-workflow";
 import { idempotentHeaders, newIdempotencyKey } from "@/lib/ui/idempotency-key";
 import { labelAssemblyStatus, labelNarrativeStatus } from "@/lib/ui/status-labels";
 import { apiErrorMessage, toUserFacingError } from "@/lib/ui/user-facing-error";
@@ -51,7 +53,6 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
   const searchParams = useSearchParams();
   const urlReportId = searchParams.get("reportId");
   const urlUnitTypeId = searchParams.get("unitTypeId");
-  const isGuided = Boolean(urlReportId);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [propertyName, setPropertyName] = useState("Property");
@@ -63,6 +64,18 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
   const [rentHigh, setRentHigh] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  const unitTypeId = urlUnitTypeId ?? payload?.unitType.id ?? null;
+  const narrativeApproved = payload?.narrative.document?.status === "approved";
+  const previewHref =
+    reportId != null
+      ? hrefForReportStep({
+          propertyId,
+          stepId: "preview",
+          reportRunId: reportId,
+          unitTypeId,
+        })
+      : null;
 
   const applyAssemble = useCallback((next: CanonicalReportPayload) => {
     setPayload(next);
@@ -118,6 +131,18 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
   useEffect(() => {
     if (urlReportId) setReportId(urlReportId);
   }, [urlReportId]);
+
+  // Keep reportId in the URL so Continue / stepper stay available after dashboard Open.
+  useEffect(() => {
+    if (!reportId || urlReportId === reportId) return;
+    const href = hrefForReportStep({
+      propertyId,
+      stepId: "pricing",
+      reportRunId: reportId,
+      unitTypeId: urlUnitTypeId ?? payload?.unitType.id ?? null,
+    });
+    router.replace(href);
+  }, [reportId, urlReportId, propertyId, urlUnitTypeId, payload?.unitType.id, router]);
 
   useEffect(() => {
     if (!reportId) return;
@@ -257,12 +282,24 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
       const json = await res.json();
       if (!res.ok) throw new Error(apiErrorMessage(json, "Could not approve narrative"));
       const version = json.data?.snapshot?.version;
+      await loadAssemble(reportId);
+      const nextUnitTypeId =
+        urlUnitTypeId ??
+        (json.data?.payload as CanonicalReportPayload | undefined)?.unitType?.id ??
+        payload?.unitType.id ??
+        null;
+      const nextHref = hrefForReportStep({
+        propertyId,
+        stepId: "preview",
+        reportRunId: reportId,
+        unitTypeId: nextUnitTypeId,
+      });
       setMessage(
         version != null
-          ? `Narrative approved and ready for the final PDF (version ${version}). Continue to PDF Report.`
-          : "Narrative approved and ready for the final PDF. Continue to PDF Report.",
+          ? `Narrative approved (version ${version}). Opening final review…`
+          : "Narrative approved. Opening final review…",
       );
-      await loadAssemble(reportId);
+      router.push(nextHref);
     } catch (e) {
       setMessage(toUserFacingError(e, "Could not approve narrative"));
     } finally {
@@ -335,20 +372,22 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
         />
         <GuidedReportChrome propertyId={propertyId} defaultStep="pricing" />
 
-        {isGuided && reportId ? (
+        {reportId ? (
           <GuidedStepNav
             propertyId={propertyId}
             reportRunId={reportId}
-            unitTypeId={urlUnitTypeId}
+            unitTypeId={unitTypeId}
             activeStep="pricing"
-            continueLabel="Continue to preview"
+            continueLabel={
+              narrativeApproved ? "Continue to final review" : "Continue to preview"
+            }
             continueDisabled={!rentLow || !rentHigh}
             continueHint={
               !rentLow || !rentHigh
                 ? "Set and save the rent range before continuing."
-                : payload?.narrative.document?.status !== "approved"
-                  ? "You can continue to preview. Approve the narrative before generating the final PDF."
-                  : null
+                : !narrativeApproved
+                  ? "Approve the narrative below, then continue to final review and PDF."
+                  : "Narrative is approved — continue to generate the final PDF."
             }
           />
         ) : null}
@@ -373,7 +412,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
           />
         ) : (
           <>
-            {!isGuided ? (
+            {!urlReportId ? (
               <div className="mb-5 flex flex-wrap items-end gap-3">
                 <div className="space-y-1">
                   <Label htmlFor="report">Report run</Label>
@@ -461,10 +500,19 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
                       >
                         Save edits
                       </Button>
-                      <Button onClick={() => void approve()} pending={busy}>
-                        Approve narrative
-                      </Button>
-                      {payload?.narrative.document?.status === "approved" ? (
+                      {!narrativeApproved ? (
+                        <Button onClick={() => void approve()} pending={busy}>
+                          Approve narrative
+                        </Button>
+                      ) : previewHref ? (
+                        <Button asChild variant="gold">
+                          <Link href={previewHref}>
+                            Continue to final review
+                            <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                          </Link>
+                        </Button>
+                      ) : null}
+                      {narrativeApproved ? (
                         <Button
                           variant="outline"
                           onClick={() => void createSnapshot()}
@@ -473,9 +521,18 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
                           Refresh approved version
                         </Button>
                       ) : null}
-                      {payload?.narrative.document?.status === "approved" ? (
+                      {narrativeApproved ? (
                         <Button variant="ghost" onClick={() => void reject()} pending={busy}>
                           Send back for edits
+                        </Button>
+                      ) : null}
+                      {narrativeApproved ? (
+                        <Button
+                          variant="outline"
+                          onClick={() => void approve()}
+                          pending={busy}
+                        >
+                          Re-approve narrative
                         </Button>
                       ) : null}
                     </>
@@ -484,9 +541,24 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
                 {payload?.narrative.document ? (
                   <p className="text-xs text-ink-muted">
                     Status: {labelNarrativeStatus(payload.narrative.document.status)}
-                    {" · "}
-                    Approve prepares the final PDF.
+                    {narrativeApproved
+                      ? " · Approved — continue to final review to generate the PDF."
+                      : " · Approve prepares the final PDF."}
                   </p>
+                ) : null}
+                {narrativeApproved && previewHref ? (
+                  <div className="rounded-lg border border-navy/15 bg-navy/5 p-3">
+                    <p className="text-sm text-navy">
+                      Narrative is approved. Continue to final review to preview and download the
+                      PDF.
+                    </p>
+                    <Button asChild className="mt-2" variant="gold" size="sm">
+                      <Link href={previewHref}>
+                        Continue to final review
+                        <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                      </Link>
+                    </Button>
+                  </div>
                 ) : null}
                 {sections
                   ? SECTION_KEYS.map(({ key, label }) => (

@@ -15,11 +15,14 @@ import { LiveAuthGate } from "@/components/live/live-auth-gate";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { apiErrorMessage, toUserFacingError } from "@/lib/ui/user-facing-error";
 
+import { hrefForReportStep } from "@/lib/reports/guided-workflow";
+
 type ReportRow = {
   id: string;
   title: string;
   status: string;
   propertyId: string;
+  unitTypeId?: string | null;
   propertyName: string;
   unitTypeLabel: string | null;
   periodStart: string;
@@ -183,10 +186,28 @@ function Inner({ organizationId }: { organizationId: string }) {
                           </Button>
                         ) : null}
                         <Button asChild size="sm" variant="outline">
-                          <Link href={`/buildings/${r.propertyId}/reports`}>PDF</Link>
+                          <Link
+                            href={hrefForReportStep({
+                              propertyId: r.propertyId,
+                              stepId: "preview",
+                              reportRunId: r.id,
+                              unitTypeId: r.unitTypeId,
+                            })}
+                          >
+                            PDF
+                          </Link>
                         </Button>
                         <Button asChild size="sm" variant="ghost">
-                          <Link href={`/buildings/${r.propertyId}/pricing`}>Pricing</Link>
+                          <Link
+                            href={hrefForReportStep({
+                              propertyId: r.propertyId,
+                              stepId: "pricing",
+                              reportRunId: r.id,
+                              unitTypeId: r.unitTypeId,
+                            })}
+                          >
+                            Pricing
+                          </Link>
                         </Button>
                       </div>
                     </div>
