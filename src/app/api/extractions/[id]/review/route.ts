@@ -5,6 +5,8 @@ import { requireAuth } from "@/lib/auth/session";
 import { parseJsonBody } from "@/lib/api/parse";
 import { jsonError, jsonOk } from "@/lib/api/response";
 import { notFoundError, validationError } from "@/lib/api/errors";
+import { extractComparableAmenities } from "@/lib/comparables/claude-amenities";
+import { parseHelloDataAmenitiesFromBlock } from "@/lib/extraction/hellodata-amenities";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -293,16 +295,37 @@ export async function POST(request: Request, context: RouteContext) {
         : isMlsListing
           ? "mls"
           : "rentometer";
+      let extractedCommunity = stringList(candidate.communityAmenities);
+      let extractedUnit = [
+        ...stringList(candidate.unitAmenities),
+        ...stringList(candidate.amenities),
+      ];
+      if (isHelloDataComp && body.decision === "accepted") {
+        const rawBlock =
+          typeof extraction.raw_value === "string" ? extraction.raw_value : "";
+        const hints = parseHelloDataAmenitiesFromBlock(rawBlock);
+        if (!extractedCommunity.length) extractedCommunity = hints.communityAmenities;
+        if (!extractedUnit.length) extractedUnit = hints.unitAmenities;
+        const enriched = await extractComparableAmenities({
+          rawBlock,
+          propertyName: candidate.name,
+          listingHints: [
+            candidate.websiteUrl,
+            candidate.listingUrl,
+          ].filter((v): v is string => Boolean(v)),
+        });
+        extractedCommunity = [
+          ...new Set([...extractedCommunity, ...enriched.communityAmenities]),
+        ];
+        extractedUnit = [...new Set([...extractedUnit, ...enriched.unitAmenities])];
+      }
       const communityAmenities = [
-        ...stringList(candidate.communityAmenities),
+        ...extractedCommunity,
         ...(candidate.managementCompany
           ? [`${candidate.managementCompany} community`]
           : []),
       ];
-      const unitAmenities = [
-        ...stringList(candidate.unitAmenities),
-        ...stringList(candidate.amenities),
-      ];
+      const unitAmenities = extractedUnit;
       const { data: unitData, error: unitDataError } = await supabase
         .from("comparable_unit_data")
         .upsert(

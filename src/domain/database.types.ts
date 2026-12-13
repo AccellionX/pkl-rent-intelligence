@@ -31,6 +31,7 @@ export interface Database {
           drive_reports_root_folder_name: string | null;
           drive_connection_checked_at: string | null;
           drive_connection_error: string | null;
+          pdf_filename_template: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -42,6 +43,7 @@ export interface Database {
           drive_reports_root_folder_name?: string | null;
           drive_connection_checked_at?: string | null;
           drive_connection_error?: string | null;
+          pdf_filename_template?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -53,6 +55,7 @@ export interface Database {
           drive_reports_root_folder_name?: string | null;
           drive_connection_checked_at?: string | null;
           drive_connection_error?: string | null;
+          pdf_filename_template?: string | null;
           created_at?: string;
           updated_at?: string;
         };

@@ -210,7 +210,7 @@ export async function backupFinalizedReportToDrive(opts: {
   const { data: report, error: reportErr } = await opts.supabase
     .from("report_runs")
     .select(
-      "id, organization_id, property_id, unit_type_id, title, status, period_end, saved_to_drive_at, drive_file_id, drive_web_view_link",
+      "id, organization_id, property_id, unit_type_id, title, status, period_start, period_end, saved_to_drive_at, drive_file_id, drive_web_view_link",
     )
     .eq("id", opts.reportId)
     .maybeSingle();
@@ -221,13 +221,14 @@ export async function backupFinalizedReportToDrive(opts: {
     const { data, error } = await opts.supabase
       .from("report_runs")
       .select(
-        "id, organization_id, property_id, unit_type_id, title, status, period_end, saved_to_drive_at",
+        "id, organization_id, property_id, unit_type_id, title, status, period_start, period_end, saved_to_drive_at",
       )
       .eq("id", opts.reportId)
       .maybeSingle();
     if (error || !data) throw validationError("Could not load report.");
     reportRow = {
       ...data,
+      period_start: data.period_start ?? data.period_end,
       drive_file_id: null,
       drive_web_view_link: null,
     };
@@ -265,6 +266,14 @@ export async function backupFinalizedReportToDrive(opts: {
     .select("label")
     .eq("id", reportRow.unit_type_id)
     .maybeSingle();
+
+  let filenameTemplate: string | null = null;
+  const { data: orgRow } = await opts.supabase
+    .from("organizations")
+    .select("pdf_filename_template")
+    .eq("id", reportRow.organization_id)
+    .maybeSingle();
+  filenameTemplate = orgRow?.pdf_filename_template ?? null;
 
   const { data: snapshots, error: snapErr } = await opts.supabase
     .from("report_snapshots")
@@ -356,9 +365,11 @@ export async function backupFinalizedReportToDrive(opts: {
   const fileName = buildFinalizedDriveFileName({
     propertyName: propertyRow.name,
     unitTypeLabel: unitType?.label ?? "Unit type",
+    periodStart: reportRow.period_start ?? reportRow.period_end,
     periodEnd: reportRow.period_end,
     version: snapshot.version,
     reportId: reportRow.id,
+    filenameTemplate,
   });
 
   const contentSha256 = createHash("sha256").update(bytes).digest("hex");

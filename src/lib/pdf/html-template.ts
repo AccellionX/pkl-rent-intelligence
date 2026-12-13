@@ -1,5 +1,5 @@
 import type { CanonicalReportPayload } from "@/lib/reports/types";
-import { sectionsToPlainText } from "@/lib/reports/narrative-document";
+import { narrativeSectionBlocks } from "@/lib/reports/narrative-document";
 import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
 import { escapeHtml, money, num, psf, safeHttpUrl } from "./format";
@@ -136,9 +136,16 @@ export function buildReportHtml(opts: {
       ? `<div class="draft-banner">DRAFT / INCOMPLETE — Not a finalized owner report</div>`
       : "";
 
-  const narrative = payload.narrative.document
-    ? sectionsToPlainText(payload.narrative.document.sections)
-    : "Narrative not yet approved.";
+  const narrativeSectionsHtml = payload.narrative.document
+    ? narrativeSectionBlocks(payload.narrative.document.sections)
+        .map(
+          (block) =>
+            `<div class="narr-block avoid-break"><h4>${escapeHtml(block.title)}</h4>${block.paragraphs
+              .map((p) => `<p class="narr">${escapeHtml(p)}</p>`)
+              .join("")}</div>`,
+        )
+        .join("")
+    : `<p class="narr">Narrative not yet approved.</p>`;
 
   const photoRecords = payload.property.photos ?? [];
   const subjectPaths = (
@@ -395,6 +402,7 @@ export function buildReportHtml(opts: {
       ...chart.subjectRents,
       chart.rangeLow,
       chart.rangeHigh,
+      chart.blendedAverage,
       chart.recommendedLow,
       chart.recommendedHigh,
     ].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
@@ -417,8 +425,12 @@ export function buildReportHtml(opts: {
       chart.recommendedLow != null && chart.recommendedHigh != null
         ? `<div class="cur" style="left:${pct(chart.recommendedLow)};width:${Math.max((((chart.recommendedHigh - chart.recommendedLow) / span) * 100), 1.2).toFixed(2)}%"><span>Recommended: ${money(chart.recommendedLow).replace("$", "")}–${money(chart.recommendedHigh).replace("$", "")}</span></div>`
         : "";
-    scaleHtml = `<div class="scale"><div class="axis"></div>${mkt}${compTicks}${cur}${ticks.join("")}</div>
-      <p class="legend-line">Navy bar: recommended asking rent. Outlined box: full comparable range (${money(chart.rangeLow)}–${money(chart.rangeHigh)}). Grey ticks: each comparable.</p>`;
+    const avg =
+      chart.blendedAverage != null
+        ? `<span class="avg" style="left:${pct(chart.blendedAverage)}" title="Blended average"></span>`
+        : "";
+    scaleHtml = `<div class="scale"><div class="axis"></div>${mkt}${compTicks}${avg}${cur}${ticks.join("")}</div>
+      <p class="legend-line">Navy bar: recommended asking rent. Outlined box: full comparable range (${money(chart.rangeLow)}–${money(chart.rangeHigh)}). Grey ticks: each comparable. Diamond: blended average.</p>`;
   }
 
   return `<!DOCTYPE html>
@@ -556,6 +568,13 @@ export function buildReportHtml(opts: {
     position: absolute; top: 42px; height: 12px; border: 1.5px solid var(--navy);
     border-radius: 3px; box-sizing: border-box; background: transparent;
   }
+  .scale .avg {
+    position: absolute; top: 38px; width: 10px; height: 10px; margin-left: -5px;
+    background: var(--ink); transform: rotate(45deg); border-radius: 1px;
+  }
+  .narr-block { margin: 0 0 12px; }
+  .narr-block h4 { margin: 0 0 6px; font-size: 10pt; color: var(--navy); font-weight: 700; }
+  p.narr { margin: 0 0 8px; font-size: 9.75pt; line-height: 1.5; color: var(--ink); }
   .legend-line { font-size: 8pt; color: var(--grey); margin: 0 0 10px; }
   footer.page-foot {
     margin-top: 28px; padding-top: 8px; border-top: 1px solid var(--line);
@@ -615,7 +634,7 @@ ${draftBanner}
     <p class="big">${money(payload.pricing.recommendedRentLow)} – ${money(payload.pricing.recommendedRentHigh)} / month</p>
     <p>${escapeHtml(holdLine)}</p>
   </div>
-  <p>${escapeHtml(narrative)}</p>
+  <div class="narrative-wrap">${narrativeSectionsHtml}</div>
   ${scaleHtml}
   <div class="kpis">
     <div class="kpi"><span>Blended average rent, ${stats.eligibleGroupedCount} comps</span><b>${money(stats.blendedAverageRent)}</b></div>

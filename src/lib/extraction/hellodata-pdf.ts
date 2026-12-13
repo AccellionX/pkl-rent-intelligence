@@ -14,6 +14,7 @@ import type {
 import { recoverPdfTextWithClaude } from "./pdf-claude-ocr";
 import { assessExtractedPdfText } from "./pdf-text-quality";
 import type { ExtractionWarning } from "./types";
+import { parseHelloDataAmenitiesFromBlock } from "./hellodata-amenities";
 
 function bedsFromLabel(label: string): number | null {
   if (/studio/i.test(label)) return 0;
@@ -386,6 +387,8 @@ function parseRentCompBuildings(
     const unitTypes = parseUnitLines(part);
     if (!unitTypes.length) continue;
 
+    const amenityScan = parseHelloDataAmenitiesFromBlock(part);
+
     buildings.push({
       name: scrub(name) ?? name,
       address: normalizeAddress(addressRaw),
@@ -401,6 +404,8 @@ function parseRentCompBuildings(
       totalUnits: totalUnits ?? mapMeta?.totalUnits ?? null,
       stories,
       managementCompany: null,
+      communityAmenities: amenityScan.communityAmenities,
+      unitAmenities: amenityScan.unitAmenities,
       websiteUrl: extractWebsiteFromBlock(part),
       isSubject,
       unitTypes,

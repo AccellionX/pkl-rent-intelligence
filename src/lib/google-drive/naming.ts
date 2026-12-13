@@ -1,3 +1,5 @@
+import { renderPdfFilename } from "@/lib/pdf/filename-template";
+
 /** Safe Drive file names for finalized PDFs — no path separators or control chars. */
 
 export function sanitizeDriveNamePart(value: string, max = 80): string {
@@ -12,18 +14,22 @@ export function sanitizeDriveNamePart(value: string, max = 80): string {
 export function buildFinalizedDriveFileName(opts: {
   propertyName: string;
   unitTypeLabel: string;
+  periodStart?: string;
   periodEnd: string;
   version: number;
   /** Short stable id so distinct report runs do not collide on Drive names. */
   reportId?: string | null;
+  filenameTemplate?: string | null;
 }): string {
-  const property = sanitizeDriveNamePart(opts.propertyName, 60);
-  const unit = sanitizeDriveNamePart(opts.unitTypeLabel, 40);
-  const date = sanitizeDriveNamePart(opts.periodEnd, 16);
-  const idTail = opts.reportId
-    ? ` — ${sanitizeDriveNamePart(opts.reportId.replace(/-/g, "").slice(0, 8), 8)}`
-    : "";
-  return `${property} — ${unit} — ${date} — v${opts.version}${idTail}.pdf`;
+  return renderPdfFilename(opts.filenameTemplate, {
+    propertyName: opts.propertyName,
+    unitTypeLabel: opts.unitTypeLabel,
+    periodStart: opts.periodStart ?? opts.periodEnd,
+    periodEnd: opts.periodEnd,
+    version: opts.version,
+    reportId: opts.reportId,
+    mode: "final",
+  });
 }
 
 export function buildPropertyFolderName(propertyName: string, city: string, state: string): string {

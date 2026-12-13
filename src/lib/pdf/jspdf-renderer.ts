@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import type { CanonicalReportPayload } from "@/lib/reports/types";
-import { sectionsToPlainText } from "@/lib/reports/narrative-document";
+import { narrativeSectionBlocks, normalizeNarrativeText } from "@/lib/reports/narrative-document";
 import { jsPdfImageFormat } from "@/lib/photos/load-for-pdf";
 import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
@@ -231,6 +231,16 @@ function drawRentRangeChart(
     doc.line(x, chartY + 26, x, chartY + 48);
   }
 
+  // Blended average diamond
+  if (chart.blendedAverage != null && Number.isFinite(chart.blendedAverage)) {
+    const x = toX(chart.blendedAverage);
+    const yMid = chartY + 37;
+    const s = 4;
+    doc.setFillColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+    doc.triangle(x, yMid - s, x - s, yMid, x + s, yMid, "F");
+    doc.triangle(x, yMid + s, x - s, yMid, x + s, yMid, "F");
+  }
+
   // Recommended navy bar
   if (chart.recommendedLow != null && chart.recommendedHigh != null) {
     const x1 = toX(chart.recommendedLow);
@@ -251,7 +261,7 @@ function drawRentRangeChart(
   doc.setFontSize(7);
   doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
   const legend = doc.splitTextToSize(
-    `Navy bar: recommended asking rent. Outlined box: full comparable range (${money(chart.rangeLow)}–${money(chart.rangeHigh)}). Grey ticks: each comparable.`,
+    `Navy bar: recommended asking rent. Outlined box: full comparable range (${money(chart.rangeLow)}–${money(chart.rangeHigh)}). Grey ticks: each comparable. Diamond: blended average.`,
     contentW,
   );
   doc.text(legend, MARGIN, chartY + chartH + 8);
@@ -528,20 +538,35 @@ export function renderReportPdfWithJsPdf(opts: {
   doc.text(holdWrapped.slice(0, 2), MARGIN + 12, y + 38);
   y += recH + 14;
 
-  // Narrative
-  const narrative = payload.narrative.document
-    ? sectionsToPlainText(payload.narrative.document.sections)
-    : "Narrative not yet approved.";
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9.5);
-  doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-  const narrativeLines = doc.splitTextToSize(narrative, contentW);
-  for (const line of narrativeLines) {
-    y = ensureSpace(doc, y, 14);
-    doc.text(line, MARGIN, y);
-    y += 12;
+  // Narrative (section titles + paragraphs — avoids one giant wall of text)
+  const blocks = payload.narrative.document
+    ? narrativeSectionBlocks(payload.narrative.document.sections)
+    : [{ title: "Summary", paragraphs: ["Narrative not yet approved."] }];
+  for (const block of blocks) {
+    y = ensureSpace(doc, y, 24);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+    doc.text(block.title, MARGIN, y);
+    y += 14;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.5);
+    doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+    for (const paragraph of block.paragraphs) {
+      const narrativeLines = doc.splitTextToSize(
+        normalizeNarrativeText(paragraph),
+        contentW,
+      );
+      for (const line of narrativeLines) {
+        y = ensureSpace(doc, y, 14);
+        doc.text(line, MARGIN, y);
+        y += 12;
+      }
+      y += 4;
+    }
+    y += 6;
   }
-  y += 10;
+  y += 4;
 
   // Chart
   y = drawRentRangeChart(doc, payload, contentW, y);

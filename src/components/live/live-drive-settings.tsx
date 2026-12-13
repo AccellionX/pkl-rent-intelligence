@@ -25,18 +25,35 @@ type DriveStatus = {
 export function LiveDriveSettings({ organizationId }: { organizationId: string }) {
   const [status, setStatus] = useState<DriveStatus | null>(null);
   const [folderInput, setFolderInput] = useState("");
+  const [pdfNameTemplate, setPdfNameTemplate] = useState("");
+  const [defaultPdfNameTemplate, setDefaultPdfNameTemplate] = useState(
+    "{property} — {unitType} — {periodEnd} — v{version} — {reportId}.pdf",
+  );
   const [loading, setLoading] = useState(true);
   const { pending, run } = usePendingAction();
 
   async function load() {
     setLoading(true);
     try {
-      const res = await fetch(`/api/drive/status?organizationId=${organizationId}`);
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
+      const [driveRes, settingsRes] = await Promise.all([
+        fetch(`/api/drive/status?organizationId=${organizationId}`),
+        fetch(`/api/organizations/${organizationId}/report-settings`),
+      ]);
+      const json = await driveRes.json();
+      if (!driveRes.ok || !json.ok) {
         throw new Error(apiErrorMessage(json, "Could not load Google Drive settings"));
       }
       setStatus(json.data.drive as DriveStatus);
+
+      const settingsJson = await settingsRes.json();
+      if (settingsRes.ok && settingsJson.ok) {
+        setPdfNameTemplate(
+          (settingsJson.data.pdfFilenameTemplate as string | null) ?? "",
+        );
+        if (settingsJson.data.defaultPdfFilenameTemplate) {
+          setDefaultPdfNameTemplate(settingsJson.data.defaultPdfFilenameTemplate);
+        }
+      }
     } catch (err) {
       setStatus(null);
       toast.error(toUserFacingError(err, "Could not load Google Drive settings"));
@@ -108,6 +125,28 @@ export function LiveDriveSettings({ organizationId }: { organizationId: string }
     await run(async () => {
       await load();
       toast.success("Google Drive connection refreshed.");
+    });
+  }
+
+  async function savePdfNaming() {
+    await run(async () => {
+      try {
+        const res = await fetch(`/api/organizations/${organizationId}/report-settings`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            pdfFilenameTemplate: pdfNameTemplate.trim() || null,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) {
+          throw new Error(apiErrorMessage(json, "Could not save PDF naming"));
+        }
+        setPdfNameTemplate(json.data.pdfFilenameTemplate ?? "");
+        toast.success("PDF naming pattern saved.");
+      } catch (err) {
+        toast.error(toUserFacingError(err, "Could not save PDF naming"));
+      }
     });
   }
 
@@ -210,6 +249,29 @@ export function LiveDriveSettings({ organizationId }: { organizationId: string }
                   Refresh connection
                 </Button>
               </div>
+            </div>
+
+            <div className="space-y-2 border-t border-border pt-4">
+              <Label htmlFor="pdf-name-template">Final PDF file name</Label>
+              <Input
+                id="pdf-name-template"
+                value={pdfNameTemplate}
+                onChange={(e) => setPdfNameTemplate(e.target.value)}
+                placeholder={defaultPdfNameTemplate}
+              />
+              <p className="text-xs text-ink-muted">
+                Used when you download or save a finalized report. Tokens: {"{property}"},{" "}
+                {"{unitType}"}, {"{periodStart}"}, {"{periodEnd}"}, {"{version}"},{" "}
+                {"{reportId}"}, {"{mode}"}. Leave blank for the default pattern.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                pending={pending}
+                onClick={() => void savePdfNaming()}
+              >
+                Save PDF naming
+              </Button>
             </div>
           </>
         )}

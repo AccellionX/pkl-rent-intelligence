@@ -14,15 +14,50 @@ export function emptySections(): NarrativeSections {
 }
 
 export function sectionsToPlainText(sections: NarrativeSections): string {
-  return [
-    sections.pricingExplanation,
-    sections.compComparison,
-    sections.marketContext,
-    sections.weeklyPerformance,
-    sections.suggestedActions,
-  ]
+  return narrativeSectionBlocks(sections)
+    .map((b) => b.paragraphs.join("\n\n"))
     .filter(Boolean)
     .join("\n\n");
+}
+
+export const NARRATIVE_SECTION_LABELS: Array<{
+  key: keyof NarrativeSections;
+  title: string;
+}> = [
+  { key: "pricingExplanation", title: "Pricing rationale" },
+  { key: "compComparison", title: "Comparable positioning" },
+  { key: "marketContext", title: "Market context" },
+  { key: "weeklyPerformance", title: "Weekly performance" },
+  { key: "suggestedActions", title: "Recommended actions" },
+];
+
+function splitParagraphs(text: string): string[] {
+  return text
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+/** Normalize characters that render poorly in Helvetica/jsPDF. */
+export function normalizeNarrativeText(text: string): string {
+  return text
+    .replace(/\u2019/g, "'")
+    .replace(/\u2018/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2013|\u2014/g, "–")
+    .replace(/\u00A0/g, " ")
+    .replace(/\t/g, " ");
+}
+
+export function narrativeSectionBlocks(
+  sections: NarrativeSections,
+): Array<{ title: string; paragraphs: string[] }> {
+  return NARRATIVE_SECTION_LABELS.map(({ key, title }) => {
+    const raw = sections[key]?.trim();
+    if (!raw) return null;
+    const paragraphs = splitParagraphs(normalizeNarrativeText(raw));
+    return paragraphs.length ? { title, paragraphs } : null;
+  }).filter((b): b is { title: string; paragraphs: string[] } => Boolean(b));
 }
 
 export function serializeNarrativeDocument(doc: NarrativeDocument): string {

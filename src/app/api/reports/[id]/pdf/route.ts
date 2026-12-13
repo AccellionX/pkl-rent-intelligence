@@ -8,7 +8,10 @@ import { renderCanonicalReportPdf } from "@/lib/pdf/render";
 import {
   uploadGeneratedReportPdf,
 } from "@/lib/pdf/storage";
+import { collectReportPhotosForPdf } from "@/lib/photos/collect-for-pdf";
 import { loadReportPhotoDataUrls } from "@/lib/photos/load-for-pdf";
+import { resolveReportPdfFilename } from "@/lib/pdf/filename-template";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isLiveMode } from "@/lib/supabase/env";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -45,10 +48,14 @@ export async function POST(request: Request, context: RouteContext) {
       });
     }
 
-    const photoDataUrls = await loadReportPhotoDataUrls(
-      supabase,
-      payload.property.photos ?? [],
-    );
+    const photosToLoad = collectReportPhotosForPdf(payload);
+    let photoClient = supabase;
+    try {
+      photoClient = createSupabaseAdminClient();
+    } catch {
+      // Fall back to user-scoped storage access.
+    }
+    const photoDataUrls = await loadReportPhotoDataUrls(photoClient, photosToLoad);
 
     const rendered = await renderCanonicalReportPdf({
       payload,
@@ -75,7 +82,15 @@ export async function POST(request: Request, context: RouteContext) {
       engine: rendered.engine,
       pageCount: rendered.pageCount,
       contentType: "application/pdf",
-      filename: `PKL-${payload.property.name.replace(/\s+/g, "-")}-${rendered.mode}.pdf`,
+      filename: await resolveReportPdfFilename(supabase, report.organization_id, {
+        propertyName: payload.property.name,
+        unitTypeLabel: payload.unitType.label,
+        periodStart: payload.report.periodStart,
+        periodEnd: payload.report.periodEnd,
+        version: 0,
+        reportId: id,
+        mode: rendered.mode,
+      }),
       pdfBase64: base64,
       finalization: check,
       stored,

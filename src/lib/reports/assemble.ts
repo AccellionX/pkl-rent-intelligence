@@ -10,6 +10,7 @@ import {
 } from "@/lib/calculations/weekly-metrics";
 import { resolveWeeklyAgent } from "@/lib/weekly/agent-notes";
 import { assertNoClientProspectPii } from "@/lib/privacy/client-report-payload";
+import { parseHelloDataAmenitiesFromBlock } from "@/lib/extraction/hellodata-amenities";
 import { parseCropMetadata } from "@/lib/photos/load-for-pdf";
 import { reportInputFingerprint } from "./fingerprint";
 import { parseNarrativeDocument } from "./narrative-document";
@@ -77,6 +78,54 @@ export function ownerFacingComparableNote(notes: string | null | undefined): str
     .join(" · ")
     .trim();
   return cleaned || null;
+}
+
+async function loadHelloDataAmenityHints(
+  supabase: Client,
+  organizationId: string,
+  propertyId: string,
+): Promise<Map<string, { community: string[]; unit: string[] }>> {
+  const { data: docs } = await supabase
+    .from("source_documents")
+    .select("id")
+    .eq("property_id", propertyId)
+    .is("superseded_by", null);
+  const docIds = (docs ?? []).map((d) => d.id);
+  if (!docIds.length) return new Map();
+
+  const { data: rows } = await supabase
+    .from("extracted_values")
+    .select("comparable_property_id, raw_value, normalized_value, review_status")
+    .eq("organization_id", organizationId)
+    .in("source_document_id", docIds)
+    .like("field_key", "hellodata.comp.%");
+
+  const out = new Map<string, { community: string[]; unit: string[] }>();
+  for (const row of rows ?? []) {
+    const compId = row.comparable_property_id;
+    if (!compId) continue;
+    const norm = asRecord(row.normalized_value);
+    const fromNorm = {
+      community: stringList(norm.communityAmenities),
+      unit: stringList(norm.unitAmenities),
+    };
+    let fromRaw = fromNorm;
+    if (!fromNorm.community.length && !fromNorm.unit.length) {
+      const parsed = parseHelloDataAmenitiesFromBlock(
+        typeof row.raw_value === "string" ? row.raw_value : null,
+      );
+      fromRaw = {
+        community: parsed.communityAmenities,
+        unit: parsed.unitAmenities,
+      };
+    }
+    const existing = out.get(compId) ?? { community: [], unit: [] };
+    out.set(compId, {
+      community: [...new Set([...existing.community, ...fromRaw.community])],
+      unit: [...new Set([...existing.unit, ...fromRaw.unit])],
+    });
+  }
+  return out;
 }
 
 async function loadAcceptedMarketStats(
@@ -247,6 +296,12 @@ export async function assembleReportPayload(
     ...photoRecords.filter((p) => !p.comparablePropertyId && p.source === "mls"),
   ].map((p) => p.storagePath);
 
+  const helloAmenityHints = await loadHelloDataAmenityHints(
+    supabase,
+    report.organization_id,
+    report.property_id,
+  );
+
   const photosByComp = new Map<string, string[]>();
   for (const p of photoRecords) {
     if (!p.comparablePropertyId) continue;
@@ -293,6 +348,13 @@ export async function assembleReportPayload(
       .filter(Boolean)
       .join(" · ");
     const ownerNotes = ownerFacingComparableNote(combinedNotes);
+    let communityAmenities = stringList(row.community_amenities);
+    let unitAmenities = stringList(row.unit_amenities);
+    const amenityHint = helloAmenityHints.get(row.comparable_property_id);
+    if (amenityHint) {
+      if (!communityAmenities.length) communityAmenities = amenityHint.community;
+      if (!unitAmenities.length) unitAmenities = amenityHint.unit;
+    }
     return {
       comparablePropertyId: row.comparable_property_id,
       name: comp?.name ?? "Comparable",
@@ -315,8 +377,8 @@ export async function assembleReportPayload(
       totalUnits: comp?.total_units ?? null,
       mlsNumber: comp?.mls_number ?? null,
       isActive: comp?.is_active !== false,
-      communityAmenities: stringList(row.community_amenities),
-      unitAmenities: stringList(row.unit_amenities),
+      communityAmenities,
+      unitAmenities,
       listingUrl: listingUrlFromComparableNotes(combinedNotes),
       notes: ownerNotes,
       photoPaths: photosByComp.get(row.comparable_property_id) ?? [],

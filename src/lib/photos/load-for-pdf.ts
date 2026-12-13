@@ -61,9 +61,8 @@ export async function loadReportPhotoDataUrls(
     const buf = Buffer.from(await data.arrayBuffer());
     if (buf.byteLength < 24) continue;
     const sniffed = sniffImage(buf);
-    // jsPDF reliably embeds JPEG/PNG only — skip unsupported formats rather than blank boxes.
-    if (!sniffed.jsPdfFormat) continue;
     const mime = data.type?.startsWith("image/") ? data.type : sniffed.mime;
+    // Playwright/HTML accept WebP; jsPDF skips unsupported formats at embed time.
     out[photo.storagePath] = `data:${mime};base64,${buf.toString("base64")}`;
   }
   return out;

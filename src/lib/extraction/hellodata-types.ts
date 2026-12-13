@@ -23,6 +23,8 @@ export interface HelloDataCompBuilding {
   totalUnits: number | null;
   stories: number | null;
   managementCompany: string | null;
+  communityAmenities: string[];
+  unitAmenities: string[];
   /** Property website / listing URL when present in the source card text. */
   websiteUrl: string | null;
   isSubject: boolean;

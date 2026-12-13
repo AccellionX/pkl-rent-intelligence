@@ -11,7 +11,10 @@ import {
   uploadGeneratedReportPdf,
 } from "@/lib/pdf/storage";
 import { assertNoClientProspectPii } from "@/lib/privacy/client-report-payload";
+import { collectReportPhotosForPdf } from "@/lib/photos/collect-for-pdf";
 import { loadReportPhotoDataUrls } from "@/lib/photos/load-for-pdf";
+import { resolveReportPdfFilename } from "@/lib/pdf/filename-template";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { attemptAutomaticDriveBackup } from "@/lib/google-drive/auto-backup";
 import { isLiveMode } from "@/lib/supabase/env";
 import type { CanonicalReportPayload } from "@/lib/reports/types";
@@ -203,10 +206,11 @@ export async function POST(request: Request, context: RouteContext) {
         const payload = (
           forceRegenerate ? live : ((fresh?.payload ?? snapshot.payload) as unknown)
         ) as CanonicalReportPayload;
-        if (!payload.property.photos) {
+        if (!payload.property.photos?.length) {
           payload.property.photos = (payload.property.photoPaths ?? []).map((path, i) => ({
             id: `snapshot-${i}`,
             storagePath: path,
+            storageBucket: "report-photos",
             comparablePropertyId: null,
             sortOrder: i,
             crop: null,
@@ -220,10 +224,14 @@ export async function POST(request: Request, context: RouteContext) {
           });
         }
 
-        const photoDataUrls = await loadReportPhotoDataUrls(
-          supabase,
-          payload.property.photos,
-        );
+        const photosToLoad = collectReportPhotosForPdf(payload);
+        let photoClient = supabase;
+        try {
+          photoClient = createSupabaseAdminClient();
+        } catch {
+          // Fall back to user-scoped storage access.
+        }
+        const photoDataUrls = await loadReportPhotoDataUrls(photoClient, photosToLoad);
 
         const rendered = await renderCanonicalReportPdf({
           payload,
@@ -273,7 +281,19 @@ export async function POST(request: Request, context: RouteContext) {
           driveBackupMessage = auto.message;
         }
 
-        const filename = `PKL-${payload.property.name.replace(/\s+/g, "-")}-final.pdf`;
+        const filename = await resolveReportPdfFilename(
+          supabase,
+          report.organization_id,
+          {
+            propertyName: payload.property.name,
+            unitTypeLabel: payload.unitType.label,
+            periodStart: payload.report.periodStart,
+            periodEnd: payload.report.periodEnd,
+            version: snapshot.version,
+            reportId: id,
+            mode: "final",
+          },
+        );
         return {
           data: {
             snapshotId: snapshot.id,
