@@ -88,6 +88,9 @@ function formatInstructions(kind: "hellodata" | "mls" | "rentometer" | "generic"
       "Effective Rent / PSF $<rent> / $<psf>",
       "Repeat for Studio / 2 BRs / 3 BRs when present.",
       "If a Report Map section exists, keep building name, full address, Year Built, Number of Units, Distance, Similarity.",
+      "If amenity icons or labels appear on a card (pool, gym/fitness, washer/dryer, laundry, parking, pets, elevator, clubhouse), emit one line:",
+      "Amenities: Pool; Fitness center; In-unit washer/dryer",
+      "Only list amenities visibly shown. Do not invent amenities from the property name.",
       "Do not invent values. Leave blank rows blank.",
     ].join("\n");
   }

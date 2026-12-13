@@ -8,6 +8,7 @@ import {
   type MlsParseResult,
 } from "./mls-types";
 import type { ExtractionWarning } from "./types";
+import { parseSourceAmenitiesFromText } from "./hellodata-amenities";
 
 function parseBathsFraction(raw: string | null): {
   baths: number | null;
@@ -145,9 +146,14 @@ export function parseCtDetailListing(
     pageText.match(/Overview\n([\s\S]*?)\nProperty Information\n/i)?.[1]
       ?.replace(/\s+/g, " ")
       .trim() ?? null;
-  const amenities: string[] = [];
+  const amenityScan = parseSourceAmenitiesFromText(pageText);
+  const amenities: string[] = [
+    ...amenityScan.communityAmenities,
+    ...amenityScan.unitAmenities,
+  ];
   const appliances = pageText.match(/Appliances Included:\s*([^\n]+)/i)?.[1];
   if (appliances) amenities.push(`Appliances: ${appliances.trim()}`);
+  if (parking) amenities.push(`Parking: ${parking}`);
 
   const flags: ExtractionWarning[] = [];
   if (!isValidMlsRent(listRent)) {

@@ -1,5 +1,6 @@
 import type { CanonicalReportPayload } from "@/lib/reports/types";
 import { narrativeSectionBlocks } from "@/lib/reports/narrative-document";
+import { selectSubjectPhotoPaths } from "@/lib/photos/select-for-pdf";
 import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
 import { escapeHtml, money, num, psf, safeHttpUrl } from "./format";
@@ -148,22 +149,15 @@ export function buildReportHtml(opts: {
     : `<p class="narr">Narrative not yet approved.</p>`;
 
   const photoRecords = payload.property.photos ?? [];
-  const subjectPaths = (
-    photoRecords.filter((p) => !p.comparablePropertyId).length
-      ? photoRecords
-          .filter((p) => !p.comparablePropertyId)
-          .sort((a, b) => a.sortOrder - b.sortOrder)
-          .map((p) => p.storagePath)
-      : payload.property.photoPaths
-  ).slice(0, 3);
-
-  const subjectPhotosHtml = subjectPaths
-    .filter((path) => Boolean(photos[path]))
+  const subjectPaths = selectSubjectPhotoPaths(payload);
+  const subjectLoaded = subjectPaths.filter((path) => Boolean(photos[path]));
+  const subjectPhotosHtml = subjectLoaded
     .map((path) => {
       const record = photoRecords.find((p) => p.storagePath === path);
       return croppedImg(photos[path]!, record?.crop ?? null, "Subject");
     })
     .join("");
+  const subjectStripClass = `strip cols-${Math.max(subjectLoaded.length, 1)}`;
 
   const unitsRows = payload.availableUnits
     .map((u) => {
@@ -406,9 +400,11 @@ export function buildReportHtml(opts: {
       chart.recommendedLow,
       chart.recommendedHigh,
     ].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
-    const minV = Math.min(...values) * 0.95;
-    const maxV = Math.max(...values) * 1.05;
-    const span = Math.max(maxV - minV, 1);
+    const rawMin = Math.min(...values);
+    const rawMax = Math.max(...values);
+    const minV = Math.floor((rawMin * 0.96) / 25) * 25;
+    const maxV = Math.ceil((rawMax * 1.04) / 25) * 25;
+    const span = Math.max(maxV - minV, 25);
     const pct = (v: number) => `${(((v - minV) / span) * 100).toFixed(2)}%`;
     const ticks = [0, 1, 2, 3, 4, 5].map((i) => {
       const v = minV + (span * i) / 5;
@@ -457,7 +453,15 @@ export function buildReportHtml(opts: {
     --mod: #7A5A1A;
     --ctx: #6F737A;
   }
-  @page { size: letter; margin: 0.55in 0.6in 0.65in 0.6in; }
+  @page {
+    size: letter;
+    margin: 0.55in 0.6in 0.65in 0.6in;
+    @bottom-center {
+      content: "${escapeHtml(payload.property.name)} · ${escapeHtml(payload.unitType.label)} Rental Pricing Analysis · ${escapeHtml(PDF_BRAND.company)} · Page " counter(page);
+      font: 7.5pt "Source Sans 3", Helvetica, Arial, sans-serif;
+      color: #6F737A;
+    }
+  }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0;
@@ -595,7 +599,7 @@ ${draftBanner}
   </header>
 
   <h2>Subject property</h2>
-  ${subjectPhotosHtml ? `<div class="strip">${subjectPhotosHtml}</div>` : ""}
+  ${subjectPhotosHtml ? `<div class="${subjectStripClass}">${subjectPhotosHtml}</div>` : ""}
   <dl class="stats">
     <div><dt>Built</dt><dd>${num(payload.property.yearBuilt)}</dd></div>
     <div><dt>Units / stories</dt><dd>${num(payload.property.unitCount)} / ${num(payload.property.stories)}</dd></div>
@@ -655,6 +659,7 @@ ${draftBanner}
     <tbody>${compsTable || "<tr><td colspan=9>No eligible approved comps</td></tr>"}</tbody>
   </table>
   ${marketContext}
+  <p class="note">Source-set averages among approved comps: Rentometer ${money(stats.rentometerSetAverage)}; MLS ${money(stats.mlsSetAverage)}; HelloData ${money(stats.hellodataSetAverage)}. These are labeled separately from the curated blended average.</p>
   <h3>How we chose comparables</h3>
   <ul>${payload.comparables.methodology.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>
 

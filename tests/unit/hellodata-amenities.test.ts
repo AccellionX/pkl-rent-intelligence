@@ -20,4 +20,13 @@ Fitness center · Swimming pool · In-unit washer/dryer
       expect.arrayContaining(["In-unit washer/dryer"]),
     );
   });
+
+  it("reads Amenities: lines from Claude OCR transcription", () => {
+    const parsed = parseHelloDataAmenitiesFromBlock(
+      "East Point Apartments (1.22 mi)\nAmenities: Pool; Gym; Pets allowed\n1 BR $1850 750 $2.47",
+    );
+    expect(parsed.communityAmenities).toEqual(
+      expect.arrayContaining(["Pool", "Fitness center", "Pets allowed"]),
+    );
+  });
 });

@@ -16,7 +16,8 @@ const COMMUNITY_PATTERNS: Array<{ re: RegExp; label: string }> = [
 ];
 
 const UNIT_PATTERNS: Array<{ re: RegExp; label: string }> = [
-  { re: /\bin[-\s]?unit\s*washer\s*\/?\s*dryer\b|\bwasher\s*\/?\s*dryer\b|\bw\s*\/\s*d\b/i, label: "In-unit washer/dryer" },
+  { re: /\bin[-\s]?unit\s*(washer|laundry)|washer\s*\/?\s*dryer|\bw\s*\/\s*d\b/i, label: "In-unit washer/dryer" },
+  { re: /\bon[-\s]?site\s*laundry|\blaundry\s*room\b|\bshared\s*laundry\b/i, label: "Shared / on-site laundry" },
   { re: /\blaundry\s*hook[-\s]?ups?\b/i, label: "Laundry hookups" },
   { re: /\bdishwasher\b/i, label: "Dishwasher" },
   { re: /\bcentral\s*air\b|\bair\s*conditioning\b|\ba\/c\b/i, label: "Central air" },
@@ -40,21 +41,34 @@ function uniqueLabels(items: string[]): string[] {
   return out;
 }
 
-function linesAfterAmenitiesHeader(block: string): string[] {
-  const lines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const start = lines.findIndex((l) => /^amenities\b/i.test(l));
-  if (start < 0) return [];
+function amenityTokensFromText(block: string): string[] {
   const collected: string[] = [];
-  for (let i = start + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^(studio|\d+\s*br)\b/i.test(line)) break;
-    if (/^similarity\b|^year\s+built\b|^#\s*units\b|^management\b/i.test(line)) break;
-    if (line.length < 3 || line.length > 80) continue;
-    if (/\$\d|\/\s*\d{3}\s*\/\s*\$/i.test(line)) continue;
-    collected.push(line.replace(/^[-•*]\s*/, ""));
+  const inline = block.match(/Amenities:\s*([^\n]+)/i);
+  if (inline?.[1]) {
+    collected.push(
+      ...inline[1]
+        .split(/[;•|,]/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 2 && s.length < 80),
+    );
+  }
+  const lines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const start = lines.findIndex((l) => /^amenities\b/i.test(l) && !/^amenities:/i.test(l));
+  if (start >= 0) {
+    for (let i = start + 1; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (/^(studio|\d+\s*br)\b/i.test(line)) break;
+      if (/^similarity\b|^year\s+built\b|^#\s*units\b|^management\b/i.test(line)) break;
+      if (line.length < 3 || line.length > 80) continue;
+      if (/\$\d|\/\s*\d{3}\s*\/\s*\$/i.test(line)) continue;
+      collected.push(line.replace(/^[-•*]\s*/, ""));
+    }
   }
   return collected;
 }
+
+/** Alias for MLS / other uploaded source text — same never-invent rules. */
+export const parseSourceAmenitiesFromText = parseHelloDataAmenitiesFromBlock;
 
 export function parseHelloDataAmenitiesFromBlock(rawBlock: string | null | undefined): {
   communityAmenities: string[];
@@ -74,7 +88,7 @@ export function parseHelloDataAmenitiesFromBlock(rawBlock: string | null | undef
     if (re.test(text)) unit.push(label);
   }
 
-  for (const line of linesAfterAmenitiesHeader(text)) {
+  for (const line of amenityTokensFromText(text)) {
     if (UNIT_PATTERNS.some(({ re }) => re.test(line))) {
       unit.push(line);
     } else {

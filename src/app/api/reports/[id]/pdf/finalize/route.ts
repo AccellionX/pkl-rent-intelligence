@@ -12,7 +12,8 @@ import {
 } from "@/lib/pdf/storage";
 import { assertNoClientProspectPii } from "@/lib/privacy/client-report-payload";
 import { collectReportPhotosForPdf } from "@/lib/photos/collect-for-pdf";
-import { loadReportPhotoDataUrls } from "@/lib/photos/load-for-pdf";
+import { loadReportPhotosForPdf } from "@/lib/photos/load-for-pdf";
+import { selectSubjectPhotoPaths } from "@/lib/photos/select-for-pdf";
 import { resolveReportPdfFilename } from "@/lib/pdf/filename-template";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { attemptAutomaticDriveBackup } from "@/lib/google-drive/auto-backup";
@@ -231,7 +232,20 @@ export async function POST(request: Request, context: RouteContext) {
         } catch {
           // Fall back to user-scoped storage access.
         }
-        const photoDataUrls = await loadReportPhotoDataUrls(photoClient, photosToLoad);
+        const photoLoad = await loadReportPhotosForPdf(photoClient, photosToLoad);
+        const photoDataUrls = photoLoad.urls;
+        const subjectPaths = selectSubjectPhotoPaths(payload);
+        const missingSubject = subjectPaths.filter((p) => !photoDataUrls[p]);
+        if (
+          subjectPaths.length > 0 &&
+          missingSubject.length === subjectPaths.length &&
+          !acknowledgedKeys.includes("photos_unavailable")
+        ) {
+          throw validationError(
+            "Subject photographs could not be loaded into the PDF. Confirm they are still on file, or acknowledge and continue without photos.",
+            { acknowledgeableKeys: ["photos_unavailable"] },
+          );
+        }
 
         const rendered = await renderCanonicalReportPdf({
           payload,

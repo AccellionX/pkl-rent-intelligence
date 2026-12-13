@@ -6,7 +6,10 @@ import { parseJsonBody } from "@/lib/api/parse";
 import { jsonError, jsonOk } from "@/lib/api/response";
 import { notFoundError, validationError } from "@/lib/api/errors";
 import { extractComparableAmenities } from "@/lib/comparables/claude-amenities";
-import { parseHelloDataAmenitiesFromBlock } from "@/lib/extraction/hellodata-amenities";
+import {
+  parseHelloDataAmenitiesFromBlock,
+  parseSourceAmenitiesFromText,
+} from "@/lib/extraction/hellodata-amenities";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -42,6 +45,8 @@ type CandidateNormalized = {
   amenities?: string[] | null;
   communityAmenities?: string[] | null;
   unitAmenities?: string[] | null;
+  parking?: string | null;
+  description?: string | null;
   unitTypes?: Array<{
     unitTypeLabel: string;
     beds: number | null;
@@ -309,15 +314,25 @@ export async function POST(request: Request, context: RouteContext) {
         const enriched = await extractComparableAmenities({
           rawBlock,
           propertyName: candidate.name,
-          listingHints: [
-            candidate.websiteUrl,
-            candidate.listingUrl,
-          ].filter((v): v is string => Boolean(v)),
         });
         extractedCommunity = [
           ...new Set([...extractedCommunity, ...enriched.communityAmenities]),
         ];
         extractedUnit = [...new Set([...extractedUnit, ...enriched.unitAmenities])];
+      }
+      if (isMlsListing && body.decision === "accepted") {
+        const mlsText = [
+          typeof extraction.raw_value === "string" ? extraction.raw_value : "",
+          ...stringList(candidate.amenities),
+          candidate.parking,
+        ]
+          .filter(Boolean)
+          .join("\n");
+        const parsed = parseSourceAmenitiesFromText(mlsText);
+        extractedCommunity = [
+          ...new Set([...extractedCommunity, ...parsed.communityAmenities]),
+        ];
+        extractedUnit = [...new Set([...extractedUnit, ...parsed.unitAmenities])];
       }
       const communityAmenities = [
         ...extractedCommunity,

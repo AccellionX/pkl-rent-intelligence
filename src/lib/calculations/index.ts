@@ -211,7 +211,7 @@ export function computeApprovedCompStats(
 
   return {
     approvedCount: rows.length,
-    eligibleGroupedCount: grouped.length,
+    eligibleGroupedCount: grouped.filter((g) => g.rent != null).length,
     blendedAverageRent: rents.length ? roundMoney(mean(rents)!) : null,
     averagePsf: psfValues.length ? roundPsf(mean(psfValues)!) : null,
     rangeLow: rents.length ? Math.min(...rents) : null,

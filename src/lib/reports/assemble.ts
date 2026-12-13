@@ -283,8 +283,8 @@ export async function assembleReportPayload(
       storageBucket: p.storage_bucket,
       comparablePropertyId: p.comparable_property_id,
       sortOrder: p.sort_order,
-      source: p.source,
       crop: parseCropMetadata(p.crop_metadata),
+      source: p.source,
     }))
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
@@ -310,6 +310,7 @@ export async function assembleReportPayload(
     photosByComp.set(p.comparablePropertyId, list);
   }
 
+  const furnishedWarnings: string[] = [];
   const assembledComps: AssembledComparable[] = approvedRows.map((row) => {
     const comp = row.comparable_properties as
       | {
@@ -348,6 +349,11 @@ export async function assembleReportPayload(
       .filter(Boolean)
       .join(" · ");
     const ownerNotes = ownerFacingComparableNote(combinedNotes);
+    if (/furnished|seasonal|short[-\s]?term/i.test(combinedNotes)) {
+      furnishedWarnings.push(
+        `${comp?.name ?? "A comparable"} is marked furnished, seasonal, or short-term in source notes — confirm before treating it as a standard annual rental.`,
+      );
+    }
     let communityAmenities = stringList(row.community_amenities);
     let unitAmenities = stringList(row.unit_amenities);
     const amenityHint = helloAmenityHints.get(row.comparable_property_id);
@@ -484,7 +490,7 @@ export async function assembleReportPayload(
   // Touch apartmentsLeadSummary for formula provenance (unused return).
   void apartmentsLeadSummary;
 
-  const warnings: string[] = [];
+  const warnings: string[] = [...furnishedWarnings];
   const blockers: string[] = [];
   const pendingConflictCount = pendingConflicts?.length ?? 0;
   const missingUnitTypeCount = assembledComps.filter(
@@ -498,7 +504,7 @@ export async function assembleReportPayload(
     );
   }
   if (subjectPhotoPaths.length === 0) {
-    warnings.push("Subject photos missing — placeholders will be used");
+    warnings.push("Subject photographs are not on file for this property.");
   }
 
   if (pendingConflictCount > 0) {

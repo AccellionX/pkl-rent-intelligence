@@ -1,6 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/domain/database.types";
-import { sanitizeDriveNamePart } from "@/lib/google-drive/naming";
+
+function sanitizeDriveNamePart(value: string, max = 80): string {
+  return value
+    .normalize("NFKC")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max) || "Report";
+}
 
 export const DEFAULT_PDF_FILENAME_TEMPLATE =
   "{property} — {unitType} — {periodEnd} — v{version} — {reportId}.pdf";

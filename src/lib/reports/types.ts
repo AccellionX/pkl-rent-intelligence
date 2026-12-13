@@ -136,6 +136,7 @@ export type CanonicalReportPayload = {
       storageBucket?: string | null;
       comparablePropertyId: string | null;
       sortOrder: number;
+      source?: string | null;
       crop: {
         aspect: "3:2";
         x: number;

@@ -48,24 +48,45 @@ function sniffImage(buf: Buffer): {
  * Uses each row's storage_bucket (falls back to report-photos).
  * Never returns public bucket URLs.
  */
+export type PhotoLoadResult = {
+  urls: Record<string, string>;
+  failed: Array<{ storagePath: string; reason: string }>;
+};
+
 export async function loadReportPhotoDataUrls(
   supabase: Client,
   photos: ReportPhotoRecord[],
 ): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
+  const result = await loadReportPhotosForPdf(supabase, photos);
+  return result.urls;
+}
+
+export async function loadReportPhotosForPdf(
+  supabase: Client,
+  photos: ReportPhotoRecord[],
+): Promise<PhotoLoadResult> {
+  const urls: Record<string, string> = {};
+  const failed: PhotoLoadResult["failed"] = [];
   for (const photo of photos) {
     if (!photo.storagePath) continue;
     const bucket = (photo.storageBucket || DEFAULT_PHOTO_BUCKET).trim() || DEFAULT_PHOTO_BUCKET;
     const { data, error } = await supabase.storage.from(bucket).download(photo.storagePath);
-    if (error || !data) continue;
+    if (error || !data) {
+      const reason = error?.message ?? "Photo file was not found";
+      console.error("[report-photos] download failed", { bucket, reason });
+      failed.push({ storagePath: photo.storagePath, reason });
+      continue;
+    }
     const buf = Buffer.from(await data.arrayBuffer());
-    if (buf.byteLength < 24) continue;
+    if (buf.byteLength < 24) {
+      failed.push({ storagePath: photo.storagePath, reason: "File too small to be an image" });
+      continue;
+    }
     const sniffed = sniffImage(buf);
     const mime = data.type?.startsWith("image/") ? data.type : sniffed.mime;
-    // Playwright/HTML accept WebP; jsPDF skips unsupported formats at embed time.
-    out[photo.storagePath] = `data:${mime};base64,${buf.toString("base64")}`;
+    urls[photo.storagePath] = `data:${mime};base64,${buf.toString("base64")}`;
   }
-  return out;
+  return { urls, failed };
 }
 
 export function parseCropMetadata(raw: unknown): PhotoCropBox | null {
@@ -80,5 +101,5 @@ export function jsPdfImageFormat(dataUrl: string): "JPEG" | "PNG" | null {
   if (dataUrl.startsWith("data:image/jpeg") || dataUrl.startsWith("data:image/jpg")) {
     return "JPEG";
   }
-  return "JPEG";
+  return null;
 }

@@ -25,7 +25,6 @@ function parseJsonList(value: unknown): string[] {
 export async function extractComparableAmenities(opts: {
   rawBlock: string;
   propertyName?: string | null;
-  listingHints?: string[];
 }): Promise<ClaudeAmenityExtraction> {
   const deterministic = parseHelloDataAmenitiesFromBlock(opts.rawBlock);
   const key = getAnthropicApiKey();
@@ -37,7 +36,6 @@ export async function extractComparableAmenities(opts: {
     const client = new Anthropic({ apiKey: key });
     const userPayload = {
       propertyName: opts.propertyName ?? null,
-      listingHints: opts.listingHints ?? [],
       sourceText: opts.rawBlock.slice(0, 6000),
       alreadyExtracted: deterministic,
     };
@@ -46,10 +44,10 @@ export async function extractComparableAmenities(opts: {
       max_tokens: 600,
       temperature: 0,
       system: [
-        "You extract building and in-unit amenities for a rental comparable property.",
-        "Use ONLY amenities explicitly mentioned in sourceText or listingHints.",
-        "Do not infer from property type or location.",
-        "Return strict JSON: {\"communityAmenities\":string[],\"unitAmenities\":[]}.",
+        "You extract building and in-unit amenities from uploaded source-document text only.",
+        "Use ONLY amenities explicitly written in sourceText (including Amenities: lines and icon captions transcribed in that text).",
+        "Do not browse websites, do not use outside knowledge, and do not infer from the property name or location.",
+        "Return strict JSON: {\"communityAmenities\":string[],\"unitAmenities\":string[]}.",
         "Community = shared building amenities; unit = in-unit features.",
         "Merge with alreadyExtracted without duplicates; do not remove valid items.",
       ].join(" "),

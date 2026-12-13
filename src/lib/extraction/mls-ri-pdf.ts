@@ -8,6 +8,7 @@ import {
   type MlsParseResult,
 } from "./mls-types";
 import type { ExtractionWarning } from "./types";
+import { parseSourceAmenitiesFromText } from "./hellodata-amenities";
 
 function splitUnit(address: string): { line1: string; unit: string | null } {
   const cleaned = address.replace(/\s+/g, " ").trim();
@@ -269,6 +270,7 @@ export function parseRiGalleryHeader(
   );
   if (!header) return null;
   const { line1, unit } = splitUnit(header[1]!.trim());
+  const amenityScan = parseSourceAmenitiesFromText(pageText);
   return {
     mlsNumber: header[2]!,
     addressLine1: line1,
@@ -276,6 +278,7 @@ export function parseRiGalleryHeader(
     listRent: isValidMlsRent(price) ? price : null,
     state: "RI",
     status: "Active",
+    amenities: [...amenityScan.communityAmenities, ...amenityScan.unitAmenities],
     pageRefs: [page],
     recordSource: "photo_gallery",
     rawSnippets: [header[0]!],
@@ -293,6 +296,7 @@ function mergeListings(primary: MlsListing, extra: Partial<MlsListing>): MlsList
     unit: primary.unit ?? extra.unit ?? null,
     pageRefs: pages,
     rawSnippets: [...primary.rawSnippets, ...(extra.rawSnippets ?? [])],
+    amenities: Array.from(new Set([...primary.amenities, ...(extra.amenities ?? [])])),
     photoCandidates: [...primary.photoCandidates, ...(extra.photoCandidates ?? [])],
   };
 }

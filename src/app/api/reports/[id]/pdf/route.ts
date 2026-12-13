@@ -9,7 +9,8 @@ import {
   uploadGeneratedReportPdf,
 } from "@/lib/pdf/storage";
 import { collectReportPhotosForPdf } from "@/lib/photos/collect-for-pdf";
-import { loadReportPhotoDataUrls } from "@/lib/photos/load-for-pdf";
+import { loadReportPhotosForPdf } from "@/lib/photos/load-for-pdf";
+import { selectSubjectPhotoPaths } from "@/lib/photos/select-for-pdf";
 import { resolveReportPdfFilename } from "@/lib/pdf/filename-template";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isLiveMode } from "@/lib/supabase/env";
@@ -55,7 +56,15 @@ export async function POST(request: Request, context: RouteContext) {
     } catch {
       // Fall back to user-scoped storage access.
     }
-    const photoDataUrls = await loadReportPhotoDataUrls(photoClient, photosToLoad);
+    const photoLoad = await loadReportPhotosForPdf(photoClient, photosToLoad);
+    const photoDataUrls = photoLoad.urls;
+    const subjectPaths = selectSubjectPhotoPaths(payload);
+    const missingSubject = subjectPaths.filter((p) => !photoDataUrls[p]);
+    if (subjectPaths.length > 0 && missingSubject.length === subjectPaths.length) {
+      payload.quality.warnings.push(
+        "Subject photographs are on file but could not be loaded into this PDF.",
+      );
+    }
 
     const rendered = await renderCanonicalReportPdf({
       payload,

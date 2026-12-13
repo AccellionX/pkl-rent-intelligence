@@ -145,6 +145,46 @@ describe("deterministic approved-comp calculations", () => {
     expect(stats.averageDaysOnMarket).toBe(15);
   });
 
+  it("does not treat zero or missing rents as a zero average", () => {
+    const stats = computeApprovedCompStats([
+      {
+        comparablePropertyId: "ok",
+        addressKey: "ok",
+        buildingKey: "ok",
+        unitTypeKey: "1br",
+        source: "mls",
+        rentMin: 1800,
+        rentMax: 1800,
+        sqftMin: 700,
+        sqftMax: 700,
+        psf: null,
+        daysOnMarket: 10,
+        distanceMiles: 1,
+        matchTier: "strongest",
+        hasAvailableData: true,
+      },
+      {
+        comparablePropertyId: "zero",
+        addressKey: "zero",
+        buildingKey: "zero",
+        unitTypeKey: "1br",
+        source: "mls",
+        rentMin: 0,
+        rentMax: 0,
+        sqftMin: 700,
+        sqftMax: 700,
+        psf: null,
+        daysOnMarket: 10,
+        distanceMiles: 1,
+        matchTier: "moderate",
+        hasAvailableData: true,
+      },
+    ]);
+    expect(stats.blendedAverageRent).toBe(1800);
+    expect(stats.mlsSetAverage).toBe(1800);
+    expect(stats.eligibleGroupedCount).toBe(1);
+  });
+
   it("keeps prospect PII out of client payloads", () => {
     const dirty = {
       narrative: "Contact Jane at jane@example.com or 401-555-0100",

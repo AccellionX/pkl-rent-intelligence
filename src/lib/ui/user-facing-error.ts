@@ -73,11 +73,12 @@ const TECHNICAL_PATTERNS: Array<{ re: RegExp; message: string }> = [
     message: "Network problem. Check your connection and try again.",
   },
   {
-    re: /ai_text_recovery_failed|Could not read this (HelloData|MLS)?\s*PDF automatically|AI document reading/i,
-    message: "Could not read this PDF automatically. Please try uploading again.",
+    re: /image_only_pdf|image-only PDF|no extractable text|scanned PDF|OCR required|text-based PDF/i,
+    message:
+      "This looks like a scanned image PDF. If reading fails, try uploading a text-based PDF export.",
   },
   {
-    re: /image_only_pdf|image-only PDF|no extractable text|scanned PDF|OCR required|text-based PDF/i,
+    re: /ai_text_recovery_failed|Could not read this (HelloData|MLS)?\s*PDF automatically|AI document reading/i,
     message: "Could not read this PDF automatically. Please try uploading again.",
   },
   {

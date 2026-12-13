@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import type { CanonicalReportPayload } from "@/lib/reports/types";
 import { narrativeSectionBlocks, normalizeNarrativeText } from "@/lib/reports/narrative-document";
+import { selectSubjectPhotoPaths } from "@/lib/photos/select-for-pdf";
 import { jsPdfImageFormat } from "@/lib/photos/load-for-pdf";
 import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
@@ -165,7 +166,7 @@ function drawRentRangeChart(
   const chart = payload.pricing.chart;
   const comps = chart.compMonthlyRents.filter((n) => Number.isFinite(n));
   if (comps.length === 0) {
-    let y = ensureSpace(doc, startY, 40);
+    const y = ensureSpace(doc, startY, 40);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
@@ -177,7 +178,7 @@ function drawRentRangeChart(
     return y + msg.length * 12 + 8;
   }
 
-  let y = ensureSpace(doc, startY, 110);
+  const y = ensureSpace(doc, startY, 110);
   const chartH = 70;
   const chartX = MARGIN;
   const chartY = y;
@@ -192,9 +193,11 @@ function drawRentRangeChart(
     chart.recommendedLow,
     chart.recommendedHigh,
   ].filter((n): n is number => typeof n === "number" && Number.isFinite(n));
-  const minV = Math.min(...values) * 0.95;
-  const maxV = Math.max(...values) * 1.05;
-  const span = Math.max(maxV - minV, 1);
+  const rawMin = Math.min(...values);
+  const rawMax = Math.max(...values);
+  const minV = Math.floor((rawMin * 0.96) / 25) * 25;
+  const maxV = Math.ceil((rawMax * 1.04) / 25) * 25;
+  const span = Math.max(maxV - minV, 25);
   const toX = (v: number) => chartX + ((v - minV) / span) * chartW;
 
   // Axis baseline
@@ -241,20 +244,19 @@ function drawRentRangeChart(
     doc.triangle(x, yMid + s, x - s, yMid, x + s, yMid, "F");
   }
 
-  // Recommended navy bar
+  // Recommended navy bar (label sits above the bar, matching the gold HTML twin)
   if (chart.recommendedLow != null && chart.recommendedHigh != null) {
-    const x1 = toX(chart.recommendedLow);
-    const x2 = toX(chart.recommendedHigh);
+    const x1 = toX(Math.min(chart.recommendedLow, chart.recommendedHigh));
+    const x2 = toX(Math.max(chart.recommendedLow, chart.recommendedHigh));
+    const barW = Math.max(x2 - x1, 18);
     doc.setFillColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-    doc.roundedRect(x1, chartY + 8, Math.max(x2 - x1, 4), 14, 2, 2, "F");
+    doc.roundedRect(x1, chartY + 10, barW, 14, 2, 2, "F");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
-    doc.setTextColor(255, 255, 255);
-    const recLabel = `Recommended: ${money(chart.recommendedLow)}–${money(chart.recommendedHigh)}`.replace(
-      /\$/g,
-      "",
-    );
-    doc.text(recLabel, (x1 + x2) / 2, chartY + 18, { align: "center" });
+    doc.setFontSize(8);
+    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+    const recLabel = `Recommended: ${money(chart.recommendedLow)}–${money(chart.recommendedHigh)}`;
+    const labelX = Math.min(x1, chartX + chartW - 160);
+    doc.text(recLabel, Math.max(chartX, labelX), chartY + 8);
   }
 
   doc.setFont("helvetica", "normal");
@@ -343,18 +345,7 @@ export function renderReportPdfWithJsPdf(opts: {
   y += 16;
 
   // Subject photos — only real embeds (1–3). Never paint empty placeholder grids.
-  const subjectPaths = (
-    (payload.property.photos ?? [])
-      .filter((p) => !p.comparablePropertyId)
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((p) => p.storagePath)
-      .filter(Boolean).length
-      ? (payload.property.photos ?? [])
-          .filter((p) => !p.comparablePropertyId)
-          .sort((a, b) => a.sortOrder - b.sortOrder)
-          .map((p) => p.storagePath)
-      : payload.property.photoPaths
-  ).slice(0, 3);
+  const subjectPaths = selectSubjectPhotoPaths(payload);
   const subjectUrls = subjectPaths
     .map((p) => photoDataUrls[p])
     .filter((u): u is string => Boolean(u));
@@ -431,7 +422,7 @@ export function renderReportPdfWithJsPdf(opts: {
   doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
   doc.text("In-unit", leftX, colTop);
   doc.text("Building", rightX, colTop);
-  let leftY = drawBullets(doc, inUnit, leftX, colTop + 14, halfW);
+  const leftY = drawBullets(doc, inUnit, leftX, colTop + 14, halfW);
   let rightY = drawBullets(doc, building, rightX, colTop + 14, halfW);
 
   if (payload.propertyNotes?.trim()) {

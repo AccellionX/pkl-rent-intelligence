@@ -55,7 +55,10 @@ export async function renderReportPdfWithPlaywright(opts: {
     const pdfBuffer = await page.pdf({
       format: "Letter",
       printBackground: true,
-      margin: { top: "0.55in", bottom: "0.65in", left: "0.6in", right: "0.6in" },
+      displayHeaderFooter: true,
+      headerTemplate: "<div></div>",
+      footerTemplate: `<div style="width:100%;font-size:8px;color:#6F737A;text-align:center;font-family:Helvetica,Arial,sans-serif;padding-bottom:8px;"><span class="pageNumber"></span></div>`,
+      margin: { top: "0.55in", bottom: "0.72in", left: "0.6in", right: "0.6in" },
     });
     return {
       bytes: new Uint8Array(pdfBuffer),
