@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -99,7 +99,6 @@ export function LiveSubjectUnitsManager({
   }, [propertyId]);
 
   const defaultUnitTypeId = unitTypes[0]?.id ?? "";
-  const formUnitTypeId = form.unitTypeId || defaultUnitTypeId;
 
   const unitsByType = useMemo(() => {
     const map = new Map<string, UnitRow[]>();
@@ -120,27 +119,13 @@ export function LiveSubjectUnitsManager({
     [unitTypes, unitsByType],
   );
 
-  const openEmptyTypeForms = useEffectEvent(() => {
-    if (loading || editingId) return;
-    // Prefer keeping an explicit add/edit open; otherwise open the first empty type.
-    if (addingForTypeId && emptyTypeIds.includes(addingForTypeId)) return;
-    if (addingForTypeId && !emptyTypeIds.includes(addingForTypeId)) {
-      // Current open type already has units — leave staff choice alone.
-      return;
-    }
-    const firstEmpty = emptyTypeIds[0] ?? null;
-    if (firstEmpty) {
-      setAddingForTypeId(firstEmpty);
-      setForm({
-        unitTypeId: firstEmpty,
-        ...emptyUnitFields,
-      });
-    }
-  });
-
-  useEffect(() => {
-    openEmptyTypeForms();
-  }, [emptyTypeIds, loading, editingId, addingForTypeId, openEmptyTypeForms]);
+  const effectiveAddingForTypeId =
+    loading || editingId ? addingForTypeId : addingForTypeId ?? emptyTypeIds[0] ?? null;
+  const addForm =
+    addingForTypeId == null && effectiveAddingForTypeId
+      ? { ...form, unitTypeId: form.unitTypeId || effectiveAddingForTypeId }
+      : form;
+  const formUnitTypeId = addForm.unitTypeId || defaultUnitTypeId;
 
   function startEdit(u: UnitRow) {
     setEditingId(u.id);
@@ -179,7 +164,7 @@ export function LiveSubjectUnitsManager({
   }
 
   async function saveWithType(unitTypeId: string) {
-    if (!unitTypeId || !form.unitNumber.trim()) {
+    if (!unitTypeId || !addForm.unitNumber.trim()) {
       toast.error("Unit type and unit number are required");
       return;
     }
@@ -189,12 +174,12 @@ export function LiveSubjectUnitsManager({
     try {
       const body = {
         unitTypeId,
-        unitNumber: form.unitNumber.trim(),
-        sqft: form.sqft ? Number(form.sqft) : null,
-        askingRent: form.askingRent,
-        status: form.status,
-        availableDate: form.availableDate || null,
-        notes: form.notes.trim() || null,
+        unitNumber: addForm.unitNumber.trim(),
+        sqft: addForm.sqft ? Number(addForm.sqft) : null,
+        askingRent: addForm.askingRent,
+        status: addForm.status,
+        availableDate: addForm.availableDate || null,
+        notes: addForm.notes.trim() || null,
       };
       const url = editingId
         ? `/api/units/${editingId}`
@@ -358,6 +343,7 @@ export function LiveSubjectUnitsManager({
 
   function renderUnitForm(fixedUnitTypeId?: string) {
     const typeId = fixedUnitTypeId || formUnitTypeId;
+    const display = addForm;
     return (
       <div className="grid gap-2 rounded-md border border-dashed border-border bg-surface-muted/30 p-3 sm:grid-cols-3">
         {!fixedUnitTypeId ? (
@@ -366,7 +352,7 @@ export function LiveSubjectUnitsManager({
             <select
               className="h-9 w-full rounded-md border border-border bg-white px-2 text-sm"
               value={typeId}
-              onChange={(e) => setForm({ ...form, unitTypeId: e.target.value })}
+              onChange={(e) => setForm({ ...display, unitTypeId: e.target.value })}
             >
               {unitTypes.map((ut) => (
                 <option key={ut.id} value={ut.id}>
@@ -379,8 +365,8 @@ export function LiveSubjectUnitsManager({
         <div>
           <Label className="text-xs">Unit number</Label>
           <Input
-            value={form.unitNumber}
-            onChange={(e) => setForm({ ...form, unitNumber: e.target.value })}
+            value={display.unitNumber}
+            onChange={(e) => setForm({ ...display, unitNumber: e.target.value })}
             placeholder="e.g. 12B"
           />
         </div>
@@ -388,10 +374,10 @@ export function LiveSubjectUnitsManager({
           <Label className="text-xs">Status</Label>
           <select
             className="h-9 w-full rounded-md border border-border bg-white px-2 text-sm"
-            value={form.status}
+            value={display.status}
             onChange={(e) =>
               setForm({
-                ...form,
+                ...display,
                 status: e.target.value as (typeof STATUSES)[number],
               })
             }
@@ -406,34 +392,34 @@ export function LiveSubjectUnitsManager({
         <div>
           <Label className="text-xs">Sqft</Label>
           <Input
-            value={form.sqft}
+            value={display.sqft}
             disabled={busy}
-            onChange={(e) => setForm({ ...form, sqft: e.target.value })}
+            onChange={(e) => setForm({ ...display, sqft: e.target.value })}
           />
         </div>
         <div>
           <Label className="text-xs">Asking rent</Label>
           <CurrencyInput
-            value={form.askingRent}
+            value={display.askingRent}
             disabled={busy}
-            onValueChange={(askingRent) => setForm({ ...form, askingRent })}
+            onValueChange={(askingRent) => setForm({ ...display, askingRent })}
           />
         </div>
         <div>
           <Label className="text-xs">Available date</Label>
           <Input
             type="date"
-            value={form.availableDate}
+            value={display.availableDate}
             disabled={busy}
-            onChange={(e) => setForm({ ...form, availableDate: e.target.value })}
+            onChange={(e) => setForm({ ...display, availableDate: e.target.value })}
           />
         </div>
         <div className="sm:col-span-3">
           <Label className="text-xs">Notes</Label>
           <Input
-            value={form.notes}
+            value={display.notes}
             disabled={busy}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            onChange={(e) => setForm({ ...display, notes: e.target.value })}
           />
         </div>
         <div className="flex flex-wrap gap-2 sm:col-span-3">
@@ -442,9 +428,6 @@ export function LiveSubjectUnitsManager({
             variant="gold"
             pending={busy}
             onClick={() => {
-              if (fixedUnitTypeId && form.unitTypeId !== fixedUnitTypeId) {
-                setForm((f) => ({ ...f, unitTypeId: fixedUnitTypeId }));
-              }
               void saveWithType(fixedUnitTypeId ?? formUnitTypeId);
             }}
           >
@@ -619,7 +602,7 @@ export function LiveSubjectUnitsManager({
           unitTypes.map((ut) => {
             const typeUnits = unitsByType.get(ut.id) ?? [];
             const isEmpty = typeUnits.length === 0;
-            const showForm = addingForTypeId === ut.id;
+            const showForm = effectiveAddingForTypeId === ut.id;
             return (
               <div
                 key={ut.id}

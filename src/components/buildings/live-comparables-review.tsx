@@ -1,7 +1,6 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Building2, RefreshCw } from "lucide-react";
 import { GuidedStepNav } from "@/components/buildings/guided-step-nav";

@@ -128,10 +128,6 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
     };
   }, [propertyId, urlReportId]);
 
-  useEffect(() => {
-    if (urlReportId) setReportId(urlReportId);
-  }, [urlReportId]);
-
   // Keep reportId in the URL so Continue / stepper stay available after dashboard Open.
   useEffect(() => {
     if (!reportId || urlReportId === reportId) return;

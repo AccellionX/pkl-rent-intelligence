@@ -283,14 +283,10 @@ function UploadContent() {
     () => mlsDialectOptionsForState(selectedPropertyState),
     [selectedPropertyState],
   );
-
-  useEffect(() => {
-    if (!propertyId) return;
-    const next = defaultMlsDialectForState(selectedPropertyState);
-    setMlsDialect((prev) =>
-      mlsDialectOptions.some((opt) => opt.value === prev) ? prev : next,
-    );
-  }, [propertyId, selectedPropertyState, mlsDialectOptions]);
+  const defaultMlsDialect = defaultMlsDialectForState(selectedPropertyState);
+  const activeMlsDialect = mlsDialectOptions.some((opt) => opt.value === mlsDialect)
+    ? mlsDialect
+    : defaultMlsDialect;
   const activeReportMeta = useMemo(
     () => liveReports.find((r) => r.id === reportRunId) ?? null,
     [liveReports, reportRunId],
@@ -397,7 +393,7 @@ function UploadContent() {
       toast.error("Select a property before uploading");
       return false;
     }
-    const slotId = opts?.slotId ?? selectedSlotId;
+    const slotId = opts?.slotId ?? activeSlotId;
     if (!slotId) {
       toast.error("Choose which document type you are uploading");
       return false;
@@ -405,7 +401,7 @@ function UploadContent() {
 
     const sourceType =
       opts?.sourceType ??
-      resolveSourceTypeForSlot(slotId, file.name, { mlsDialect });
+      resolveSourceTypeForSlot(slotId, file.name, { mlsDialect: activeMlsDialect });
     const slotLabel = getDocumentSlot(slotId).label;
 
     setSelectedSlotId(slotId);
@@ -582,8 +578,8 @@ function UploadContent() {
     }
 
     // Single file with an explicit slot selected → use that slot (manual override).
-    if (files.length === 1 && selectedSlotId) {
-      await handleLiveFile(files[0]!, { slotId: selectedSlotId });
+    if (files.length === 1 && activeSlotId) {
+      await handleLiveFile(files[0]!, { slotId: activeSlotId });
       return;
     }
 
@@ -775,12 +771,9 @@ function UploadContent() {
     [documentCenter, reportRunId],
   );
   const uploadedSlotCount = slotStatuses.filter((s) => s.uploaded).length;
-
-  useEffect(() => {
-    if (selectedSlotId || !propertyId) return;
-    const firstMissing = slotStatuses.find((s) => !s.uploaded)?.slotId ?? DOCUMENT_SLOTS[0]?.id;
-    if (firstMissing) setSelectedSlotId(firstMissing);
-  }, [propertyId, selectedSlotId, slotStatuses]);
+  const defaultSlotId =
+    slotStatuses.find((s) => !s.uploaded)?.slotId ?? DOCUMENT_SLOTS[0]?.id ?? null;
+  const activeSlotId = selectedSlotId ?? (propertyId ? defaultSlotId : null);
 
   return (
     <div>
@@ -1171,7 +1164,7 @@ function UploadContent() {
                   <div className="space-y-2">
                     {DOCUMENT_SLOTS.map((slot) => {
                       const status = slotStatuses.find((s) => s.slotId === slot.id);
-                      const selected = selectedSlotId === slot.id;
+                      const selected = activeSlotId === slot.id;
                       const uploaded = Boolean(status?.uploaded);
                       const failed = Boolean(status?.failed);
                       return (
@@ -1226,7 +1219,7 @@ function UploadContent() {
                             {slot.id === "mls" ? (
                               <select
                                 className="h-8 rounded-md border border-border bg-white px-2 text-xs"
-                                value={mlsDialect}
+                                value={activeMlsDialect}
                                 disabled={processing}
                                 onChange={(e) =>
                                   setMlsDialect(e.target.value as "mls_ri_pdf" | "mls_ct_pdf")
@@ -1246,7 +1239,7 @@ function UploadContent() {
                             <Button
                               size="sm"
                               variant="outline"
-                              pending={processing && selectedSlotId === slot.id}
+                              pending={processing && activeSlotId === slot.id}
                               disabled={processing || !propertyId}
                               onClick={() => {
                                 setSelectedSlotId(slot.id);
