@@ -994,11 +994,16 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                     Boolean(status?.finalization?.readyAfterAck) &&
                     ((needsWeeklyAck && !ackMissingWeekly) ||
                       (needsDeferAck && !ackDeferPending));
+                  const unknownBlock =
+                    !canGenerateFinal &&
+                    Boolean(status) &&
+                    !hardBlocked &&
+                    !waitingOnAck;
 
                   return (
                     <>
                 {statusLoading && !status ? (
-                  <div className="text-sm text-ink-muted" aria-live="polite">
+                  <div className="rounded-lg border border-border bg-surface-muted/50 p-3 text-sm text-ink-muted" aria-live="polite">
                     Checking whether this report is ready…
                   </div>
                 ) : statusError && !status ? (
@@ -1159,10 +1164,36 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                         </div>
                       </div>
                     ) : null}
+
+                    {unknownBlock ? (
+                      <div
+                        className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+                        role="alert"
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
+                          <div className="space-y-1">
+                            <p className="font-semibold">Final PDF is not ready yet</p>
+                            <p>
+                              Narrative:{" "}
+                              {status.narrativeStatus
+                                ? labelNarrativeStatus(status.narrativeStatus)
+                                : "Not started"}
+                              . Approved buildings in pricing set:{" "}
+                              {status.eligibleGroupedCount ?? "—"}. Use Preview draft PDF to review
+                              the current layout, or finish earlier steps and click Refresh status.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 ) : (
-                  <div className="text-sm text-ink-muted" aria-live="polite">
-                    Select a report to check readiness.
+                  <div
+                    className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+                    role="status"
+                  >
+                    Select a report above to see what is still needed before the final PDF.
                   </div>
                 )}
 
@@ -1192,8 +1223,9 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                         onClick={() => void downloadFinalPdf()}
                         pending={pending}
                         disabled={!reportId}
+                        title="Downloads the last stored file. Use Generate to rebuild with the latest layout and data."
                       >
-                        Download final PDF
+                        Download last stored PDF
                       </Button>
                     ) : null}
                     <Button
@@ -1216,12 +1248,19 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                     ) : null}
                   </div>
                   {!canGenerateFinal && status ? (
-                    <p className="text-sm text-amber-900" role="status">
+                    <p className="text-sm font-medium text-amber-950" role="status">
                       {hardBlocked
                         ? "Final PDF is locked until the highlighted issues above are fixed."
                         : waitingOnAck
                           ? "Final PDF unlocks after you check the confirmation boxes above."
                           : "Final PDF is not ready yet — refresh status or finish earlier report steps."}
+                    </p>
+                  ) : null}
+                  {drive?.finalPdfStored ? (
+                    <p className="text-xs text-ink-muted">
+                      “Download last stored PDF” returns the previous file. To see layout and data
+                      fixes, use <span className="font-medium">Generate and download final PDF</span>{" "}
+                      again (after the report is ready).
                     </p>
                   ) : null}
                 </div>
