@@ -8,6 +8,10 @@ import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
 import { money, num, psf } from "./format";
 import { getPklLogoDataUrl } from "./logo";
+import {
+  comparableAmenityPresentation,
+  toursPresentation,
+} from "./presentation";
 
 type DocWithTable = jsPDF & { lastAutoTable?: { finalY: number } };
 
@@ -572,12 +576,12 @@ export function renderReportPdfWithJsPdf(opts: {
     ? narrativeSectionBlocks(payload.narrative.document.sections)
     : [{ title: "Summary", paragraphs: ["Narrative not yet approved."] }];
   for (const block of blocks) {
-    y = ensureSpace(doc, y, 24);
+    y = ensureSpace(doc, y, 28);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(10);
     doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
     doc.text(block.title, MARGIN, y);
-    y += 14;
+    y += 13;
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9.5);
     doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
@@ -587,15 +591,15 @@ export function renderReportPdfWithJsPdf(opts: {
         contentW,
       );
       for (const line of narrativeLines) {
-        y = ensureSpace(doc, y, 14);
+        y = ensureSpace(doc, y, 13);
         doc.text(line, MARGIN, y);
-        y += 12;
+        y += 12.5;
       }
-      y += 4;
+      y += 6;
     }
-    y += 6;
+    y += 4;
   }
-  y += 4;
+  y += 6;
 
   // Chart
   y = drawRentRangeChart(doc, payload, contentW, y);
@@ -630,12 +634,16 @@ export function renderReportPdfWithJsPdf(opts: {
   });
   y += kpiH + 18;
 
+  // 855 gold: recommendation page stays on page 2; comps summary starts page 3+.
+  doc.addPage();
+  y = 56;
+
   // Comps table
-  y = ensureSpace(doc, y, 80);
   y = drawSectionTitle(doc, "The comparables side by side", y);
   autoTable(doc, {
     startY: y,
     margin: { left: MARGIN, right: MARGIN },
+    showHead: "everyPage",
     head: [
       [
         "Property",
@@ -752,7 +760,15 @@ export function renderReportPdfWithJsPdf(opts: {
     }
 
     for (const c of comps) {
-      y = ensureSpace(doc, y, 90);
+      // Keep card heading + address + stats band together (avoid orphan titles).
+      const previewUrls = c.photoPaths
+        .map((p) => photoDataUrls[p])
+        .filter((u): u is string => Boolean(u))
+        .slice(0, 3);
+      const slotGap = 6;
+      const slotW = (contentW - slotGap * 2) / 3;
+      const previewImgH = previewUrls.length > 0 ? slotW / (3 / 2) + 12 : 0;
+      y = ensureSpace(doc, y, 88 + previewImgH);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(11);
       doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
@@ -829,29 +845,45 @@ export function renderReportPdfWithJsPdf(opts: {
       });
       y += 40;
 
-      const community =
-        c.communityAmenities.length > 0
-          ? c.communityAmenities
-          : ["Not published on the source pull"];
-      const inUnitAmen =
-        c.unitAmenities.length > 0
-          ? c.unitAmenities
-          : ["Not published on the source pull"];
-      const amenTop = y;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9);
-      doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-      doc.text("Community / building", MARGIN, amenTop);
-      doc.text("In-unit", MARGIN + halfW + colGap, amenTop);
-      const amenLeft = drawBullets(doc, community, MARGIN, amenTop + 12, halfW);
-      const amenRight = drawBullets(
-        doc,
-        inUnitAmen,
-        MARGIN + halfW + colGap,
-        amenTop + 12,
-        halfW,
-      );
-      y = Math.max(amenLeft, amenRight) + 6;
+      const amen = comparableAmenityPresentation(c.communityAmenities, c.unitAmenities);
+      if (amen.bothEmpty && amen.compactLine) {
+        y = ensureSpace(doc, y, 18);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
+        doc.text(amen.compactLine, MARGIN, y);
+        y += 14;
+      } else {
+        const amenTop = y;
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(9);
+        doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+        if (amen.community.length > 0) {
+          doc.text("Community / building", MARGIN, amenTop);
+        }
+        if (amen.inUnit.length > 0) {
+          doc.text(
+            "In-unit",
+            amen.community.length > 0 ? MARGIN + halfW + colGap : MARGIN,
+            amenTop,
+          );
+        }
+        const amenLeft =
+          amen.community.length > 0
+            ? drawBullets(doc, amen.community, MARGIN, amenTop + 12, halfW)
+            : amenTop;
+        const amenRight =
+          amen.inUnit.length > 0
+            ? drawBullets(
+                doc,
+                amen.inUnit,
+                amen.community.length > 0 ? MARGIN + halfW + colGap : MARGIN,
+                amenTop + 12,
+                halfW,
+              )
+            : amenTop;
+        y = Math.max(amenLeft, amenRight) + 6;
+      }
 
       if (c.notes) {
         doc.setFont("helvetica", "normal");
@@ -1006,46 +1038,6 @@ export function renderReportPdfWithJsPdf(opts: {
       theme: "plain",
     });
     y = (doc.lastAutoTable?.finalY ?? y) + 14;
-
-    y = ensureSpace(doc, y, 70);
-    y = drawSectionTitle(doc, "Tours and prospect feedback", y);
-    const tourStrip: Array<[string, string]> = [
-      ["Tours requested", num(latest.agent.toursScheduled)],
-      ["Tours completed", num(latest.agent.toursCompleted)],
-      ["Applications received", num(latest.agent.applicationsReceived)],
-    ];
-    doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
-    doc.roundedRect(MARGIN, y, contentW, 34, 2, 2, "F");
-    const tourW = contentW / 3;
-    tourStrip.forEach(([label, value], i) => {
-      const x = MARGIN + i * tourW + 8;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7);
-      doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
-      doc.text(label, x, y + 12);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(12);
-      doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-      doc.text(value, x, y + 26);
-    });
-    y += 44;
-
-    y = ensureSpace(doc, y, 60);
-    y = drawSectionTitle(doc, "What prospects told us", y);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9);
-    doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-    const feedback = latest.agent.prospectFeedbackSummary ?? "—";
-    const feedbackLines = doc.splitTextToSize(feedback, contentW);
-    doc.text(feedbackLines, MARGIN, y);
-    y += feedbackLines.length * 11 + 10;
-
-    y = ensureSpace(doc, y, 60);
-    y = drawSectionTitle(doc, "What we are doing this week", y);
-    const actions = latest.agent.actionsPlannedNextWeek ?? "—";
-    const actionLines = doc.splitTextToSize(actions, contentW);
-    doc.text(actionLines, MARGIN, y);
-    y += actionLines.length * 11 + 8;
   } else {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
@@ -1057,6 +1049,46 @@ export function renderReportPdfWithJsPdf(opts: {
     doc.text(missingWeek, MARGIN, y);
     y += missingWeek.length * 11 + 8;
   }
+
+  // Tours / prospect feedback always render (even when weekly metrics are missing).
+  const tours = toursPresentation(latest?.agent ?? null);
+  y = ensureSpace(doc, y, 70);
+  y = drawSectionTitle(doc, "Tours and prospect feedback", y);
+  const tourStrip: Array<[string, string]> = [
+    ["Tours requested", tours.toursRequested],
+    ["Tours completed", tours.toursCompleted],
+    ["Applications received", tours.applicationsReceived],
+  ];
+  doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
+  doc.roundedRect(MARGIN, y, contentW, 34, 2, 2, "F");
+  const tourW = contentW / 3;
+  tourStrip.forEach(([label, value], i) => {
+    const x = MARGIN + i * tourW + 8;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
+    doc.text(label, x, y + 12);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+    doc.text(value, x, y + 26);
+  });
+  y += 44;
+
+  y = ensureSpace(doc, y, 60);
+  y = drawSectionTitle(doc, "What prospects told us", y);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
+  const feedbackLines = doc.splitTextToSize(tours.prospectFeedback, contentW);
+  doc.text(feedbackLines, MARGIN, y);
+  y += feedbackLines.length * 11 + 10;
+
+  y = ensureSpace(doc, y, 60);
+  y = drawSectionTitle(doc, "What we are doing this week", y);
+  const actionLines = doc.splitTextToSize(tours.actionsThisWeek, contentW);
+  doc.text(actionLines, MARGIN, y);
+  y += actionLines.length * 11 + 8;
 
   y = ensureSpace(doc, y, 40);
   doc.setFont("helvetica", "normal");

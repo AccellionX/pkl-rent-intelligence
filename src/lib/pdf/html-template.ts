@@ -5,6 +5,10 @@ import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
 import { escapeHtml, money, num, psf, safeHttpUrl } from "./format";
 import { getPklLogoDataUrl } from "./logo";
+import {
+  comparableAmenityPresentation,
+  toursPresentation,
+} from "./presentation";
 
 type CropMeta = {
   aspect: "3:2";
@@ -219,8 +223,9 @@ export function buildReportHtml(opts: {
 
   const renderCompCard = (c: (typeof payload.comparables.approvedIncluded)[number]) => {
     const photoPaths = c.photoPaths.filter((p) => photos[p]).slice(0, 3);
+    // Always use 3 equal slots so 1–3 photos stay standard-sized (never full-bleed).
     const img = photoPaths.length
-      ? `<div class="strip cols-${photoPaths.length}">${photoPaths
+      ? `<div class="strip cols-3">${photoPaths
           .map((path) =>
             croppedImg(photos[path]!, cropByPath.get(path) ?? null, ""),
           )
@@ -228,14 +233,18 @@ export function buildReportHtml(opts: {
       : "";
     const zip = c.postalCode ? ` ${c.postalCode}` : "";
     const status = c.isActive ? "Active" : "Inactive";
-    const community =
-      c.communityAmenities.length > 0
-        ? c.communityAmenities
-        : ["Not published on the source pull"];
-    const inUnit =
-      c.unitAmenities.length > 0
-        ? c.unitAmenities
-        : ["Not published on the source pull"];
+    const amen = comparableAmenityPresentation(c.communityAmenities, c.unitAmenities);
+    const amenHtml = amen.bothEmpty
+      ? `<p class="amen-empty">${escapeHtml(amen.compactLine ?? "")}</p>`
+      : `<div class="two">${
+          amen.community.length
+            ? `<div><h4>Community / building</h4>${bulletList(amen.community)}</div>`
+            : ""
+        }${
+          amen.inUnit.length
+            ? `<div><h4>In-unit</h4>${bulletList(amen.inUnit)}</div>`
+            : ""
+        }</div>`;
     return `<article class="comp avoid-break">
       <div class="comp-head">
         <div>
@@ -257,16 +266,7 @@ export function buildReportHtml(opts: {
         <div><dt>Distance</dt><dd>${c.distanceMiles != null ? `${c.distanceMiles} mi` : "—"}</dd></div>
         <div><dt>Days on market</dt><dd>${num(c.daysOnMarket)}</dd></div>
       </dl>
-      <div class="two">
-        <div>
-          <h4>Community / building</h4>
-          ${bulletList(community)}
-        </div>
-        <div>
-          <h4>In-unit</h4>
-          ${bulletList(inUnit)}
-        </div>
-      </div>
+      ${amenHtml}
       ${c.notes ? `<p class="note">${escapeHtml(c.notes)}</p>` : ""}
       ${
         c.listingUrl
@@ -303,7 +303,8 @@ export function buildReportHtml(opts: {
     latest?.zillow.conversionToDate != null
       ? `${(latest.zillow.conversionToDate * 100).toFixed(1)}%`
       : "—";
-  const weeklyBlock = latest
+  const tours = toursPresentation(latest?.agent ?? null);
+  const weeklyMetricsBlock = latest
     ? `<section class="avoid-break">
         <h2>Weekly listing update — ${escapeHtml(latest.weekStart)} – ${escapeHtml(latest.weekEnd)}</h2>
         <p class="note">${escapeHtml(payload.weekly.scopeNote)}</p>
@@ -339,20 +340,21 @@ export function buildReportHtml(opts: {
             </table>
           </div>
         </div>
-      </section>
-      <section class="avoid-break">
+      </section>`
+    : `<section><h2>Weekly listing update</h2><p>No weekly marketing data for this reporting period (${escapeHtml(payload.report.periodStart)} – ${escapeHtml(payload.report.periodEnd)}). Figures from other weeks are not shown as current-week performance.</p></section>`;
+  const toursBlock = `<section class="avoid-break">
         <h2>Tours and prospect feedback</h2>
         <dl class="stats" style="grid-template-columns:repeat(3,1fr)">
-          <div><dt>Tours requested</dt><dd>${num(latest.agent.toursScheduled)}</dd></div>
-          <div><dt>Tours completed</dt><dd>${num(latest.agent.toursCompleted)}</dd></div>
-          <div><dt>Applications received</dt><dd>${num(latest.agent.applicationsReceived)}</dd></div>
+          <div><dt>Tours requested</dt><dd>${escapeHtml(tours.toursRequested)}</dd></div>
+          <div><dt>Tours completed</dt><dd>${escapeHtml(tours.toursCompleted)}</dd></div>
+          <div><dt>Applications received</dt><dd>${escapeHtml(tours.applicationsReceived)}</dd></div>
         </dl>
         <h3>What prospects told us</h3>
-        <p>${escapeHtml(latest.agent.prospectFeedbackSummary ?? "—")}</p>
+        <p class="narr">${escapeHtml(tours.prospectFeedback)}</p>
         <h3>What we are doing this week</h3>
-        <p>${escapeHtml(latest.agent.actionsPlannedNextWeek ?? "—")}</p>
-      </section>`
-    : `<section><h2>Weekly listing update</h2><p>No weekly metrics uploaded for this reporting period.</p></section>`;
+        <p class="narr">${escapeHtml(tours.actionsThisWeek)}</p>
+      </section>`;
+  const weeklyBlock = `${weeklyMetricsBlock}${toursBlock}`;
 
   const marketContext =
     payload.pricing.marketStats && payload.pricing.marketStats.length > 0
@@ -506,8 +508,10 @@ export function buildReportHtml(opts: {
   .strip {
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 12px;
   }
-  .strip.single, .strip.cols-1 { grid-template-columns: minmax(140px, 240px); }
-  .strip.cols-2 { grid-template-columns: 1fr 1fr; }
+  /* Subject photos may use 1–3 cols; comparable cards always use 3 equal slots. */
+  .strip.single, .strip.cols-1 { grid-template-columns: repeat(3, 1fr); }
+  .strip.cols-1 > :first-child { grid-column: 1; }
+  .strip.cols-2 { grid-template-columns: repeat(3, 1fr); }
   .strip.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
   .t-name { font-weight: 700; color: var(--navy); }
   .t-addr { font-size: 7.5pt; color: var(--grey); margin-top: 1px; }
@@ -579,9 +583,10 @@ export function buildReportHtml(opts: {
     position: absolute; top: 38px; width: 10px; height: 10px; margin-left: -5px;
     background: var(--ink); transform: rotate(45deg); border-radius: 1px;
   }
-  .narr-block { margin: 0 0 12px; }
-  .narr-block h4 { margin: 0 0 6px; font-size: 10pt; color: var(--navy); font-weight: 700; }
-  p.narr { margin: 0 0 8px; font-size: 9.75pt; line-height: 1.5; color: var(--ink); }
+  .narr-block { margin: 0 0 14px; }
+  .narr-block h4 { margin: 0 0 6px; font-size: 10pt; color: var(--navy); font-weight: 700; page-break-after: avoid; }
+  p.narr { margin: 0 0 10px; font-size: 9.75pt; line-height: 1.55; color: var(--ink); }
+  .amen-empty { margin: 6px 0 10px; font-size: 8.5pt; color: var(--grey); font-style: italic; }
   .legend-line { font-size: 8pt; color: var(--grey); margin: 0 0 10px; }
   footer.page-foot {
     margin-top: 28px; padding-top: 8px; border-top: 1px solid var(--line);
@@ -663,6 +668,7 @@ ${draftBanner}
     <div class="kpi"><span>Subject’s current asking</span><b>${money(subjectAsking)}</b></div>
   </div>
 
+  <div style="page-break-before: always;"></div>
   <h2>The comparables side by side</h2>
   <table>
     <thead>
