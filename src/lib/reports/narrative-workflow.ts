@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/domain/database.types";
+import { validationError } from "@/lib/api/errors";
 import { PDF_LAYOUT_VERSION } from "@/lib/pdf/brand";
 import { assembleReportPayload } from "./assemble";
 import {
@@ -18,7 +19,9 @@ type Client = SupabaseClient<Database>;
 
 function assertEditable(status: string) {
   if (status === "saved_to_drive") {
-    throw new Error("Finalized reports saved to Drive cannot be edited");
+    throw validationError(
+      "This report is already saved to Google Drive and can’t be edited. Start a new report run if you need changes.",
+    );
   }
 }
 
@@ -37,7 +40,7 @@ async function persistNarrative(
     .eq("id", reportId)
     .select("*")
     .single();
-  if (error) throw new Error(error.message);
+  if (error) throw validationError("Could not save narrative", error.message);
   return data;
 }
 
@@ -61,7 +64,9 @@ export async function generateNarrativeForReport(opts: {
     assembled.status === "blocked_conflicts" &&
     assembled.pricing.stats.eligibleGroupedCount === 0
   ) {
-    throw new Error("Cannot generate narrative while assembly is blocked by conflicts");
+    throw validationError(
+      "Resolve rent conflicts before generating the narrative.",
+    );
   }
 
   const previous = assembled.narrative.document;
@@ -149,7 +154,9 @@ export async function editNarrativeForReport(opts: {
   const assembled = await assembleReportPayload(opts.supabase, opts.reportId);
   assertEditable(assembled.report.status);
   const previous = assembled.narrative.document;
-  if (!previous) throw new Error("No narrative draft to edit — generate first");
+  if (!previous) {
+    throw validationError("Generate a narrative draft before editing.");
+  }
 
   const nextSections: NarrativeSections = {
     ...previous.sections,
@@ -179,14 +186,23 @@ export async function approveNarrativeForReport(opts: {
   const assembled = await assembleReportPayload(opts.supabase, opts.reportId);
   assertEditable(assembled.report.status);
   const previous = assembled.narrative.document;
-  if (!previous) throw new Error("No narrative draft to approve");
+  if (!previous) {
+    throw validationError("Generate a narrative draft before approving.");
+  }
+  if (assembled.pricing.recommendationSource !== "manual_pkl") {
+    throw validationError(
+      "Set the recommended rent range before approving the narrative.",
+    );
+  }
   if (assembled.narrative.stale || previous.status === "stale") {
-    throw new Error(
-      "Narrative is stale relative to approved data — regenerate or edit after reviewing changes before approval",
+    throw validationError(
+      "Report data changed after this draft was written. Regenerate or edit the narrative, then approve again.",
     );
   }
   if (previous.status === "rejected") {
-    throw new Error("Rejected narrative cannot be approved — regenerate first");
+    throw validationError(
+      "This narrative was sent back for edits. Regenerate or edit it before approving.",
+    );
   }
 
   // Idempotent: keep existing approval timestamp so snapshot reuse stays stable.
@@ -220,7 +236,9 @@ export async function rejectNarrativeForReport(opts: {
   const assembled = await assembleReportPayload(opts.supabase, opts.reportId);
   assertEditable(assembled.report.status);
   const previous = assembled.narrative.document;
-  if (!previous) throw new Error("No narrative draft to reject");
+  if (!previous) {
+    throw validationError("Generate a narrative draft before sending it back.");
+  }
 
   const doc: NarrativeDocument = {
     ...previous,
@@ -232,17 +250,6 @@ export async function rejectNarrativeForReport(opts: {
 
   const report = await persistNarrative(opts.supabase, opts.reportId, doc, null);
   return { report, document: doc };
-}
-
-function snapshotNarrativeFingerprint(payload: unknown): string | null {
-  if (!payload || typeof payload !== "object") return null;
-  const narrative = (payload as { narrative?: { document?: NarrativeDocument; inputFingerprint?: string } })
-    .narrative;
-  const fp = narrative?.inputFingerprint ?? narrative?.document?.inputFingerprint ?? null;
-  const approvedAt = narrative?.document?.approvedAt ?? null;
-  if (!fp && !approvedAt) return null;
-  const photos = snapshotContentPhotoKey(payload);
-  return `${fp ?? ""}|${approvedAt ?? ""}|${photos}`;
 }
 
 /** Photo identity for snapshot reuse — changing photos must force a new version. */
@@ -260,6 +267,33 @@ function snapshotContentPhotoKey(payload: unknown): string {
 }
 
 /**
+ * Stable key for snapshot reuse. Must match on both the live assembly and the
+ * stored payload (including layout version), or every approve creates a new row.
+ */
+export function snapshotNarrativeFingerprint(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const rec = payload as {
+    narrative?: { document?: NarrativeDocument; inputFingerprint?: string };
+    snapshotMeta?: { layoutVersion?: string };
+  };
+  const narrative = rec.narrative;
+  const fp = narrative?.inputFingerprint ?? narrative?.document?.inputFingerprint ?? null;
+  const approvedAt = narrative?.document?.approvedAt ?? null;
+  if (!fp && !approvedAt) return null;
+  const photos = snapshotContentPhotoKey(payload);
+  const layout = rec.snapshotMeta?.layoutVersion ?? "";
+  return `${fp ?? ""}|${approvedAt ?? ""}|${photos}|layout:${layout}`;
+}
+
+function liveSnapshotReuseKey(opts: {
+  inputFingerprint: string | null | undefined;
+  approvedAt: string | null | undefined;
+  assembled: unknown;
+}): string {
+  return `${opts.inputFingerprint ?? ""}|${opts.approvedAt ?? ""}|${snapshotContentPhotoKey(opts.assembled)}|layout:${PDF_LAYOUT_VERSION}`;
+}
+
+/**
  * Create an immutable report_snapshots row from the current assembly + approved narrative.
  * Does not render PDF. Idempotent for repeated clicks with the same approved narrative.
  */
@@ -273,10 +307,14 @@ export async function createReportContentSnapshot(opts: {
 
   const narrative = assembled.narrative.document;
   if (!narrative || narrative.status !== "approved" || assembled.narrative.stale) {
-    throw new Error("Approved non-stale narrative required before snapshot");
+    throw validationError(
+      "Approve the narrative before locking the final report version.",
+    );
   }
   if (assembled.pricing.recommendationSource !== "manual_pkl") {
-    throw new Error("PKL recommended rent range must be set before snapshot");
+    throw validationError(
+      "Set the recommended rent range before locking the final report version.",
+    );
   }
 
   const { data: existingRows } = await opts.supabase
@@ -287,7 +325,11 @@ export async function createReportContentSnapshot(opts: {
     .limit(1);
 
   const latest = existingRows?.[0] ?? null;
-  const currentFp = `${assembled.narrative.inputFingerprint ?? ""}|${narrative.approvedAt ?? ""}|${snapshotContentPhotoKey(assembled)}|layout:${PDF_LAYOUT_VERSION}`;
+  const currentFp = liveSnapshotReuseKey({
+    inputFingerprint: assembled.narrative.inputFingerprint,
+    approvedAt: narrative.approvedAt,
+    assembled,
+  });
   if (latest && snapshotNarrativeFingerprint(latest.payload) === currentFp) {
     return { snapshot: latest, assembled, reused: true as const };
   }
@@ -299,6 +341,7 @@ export async function createReportContentSnapshot(opts: {
       version: nextVersion,
       createdAt: new Date().toISOString(),
       narrativeStatus: narrative.status,
+      layoutVersion: PDF_LAYOUT_VERSION,
     },
   };
 
@@ -314,7 +357,7 @@ export async function createReportContentSnapshot(opts: {
     .select("*")
     .single();
 
-  if (error) throw new Error(error.message);
+  if (error) throw validationError("Could not lock the report version", error.message);
   return { snapshot: data, assembled, reused: false as const };
 }
 

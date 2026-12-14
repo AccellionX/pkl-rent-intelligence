@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Building2 } from "lucide-react";
+import { toast } from "sonner";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { GuidedReportChrome } from "@/components/buildings/guided-report-chrome";
@@ -65,6 +66,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
   const [rentHigh, setRentHigh] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const unitTypeId = urlUnitTypeId ?? payload?.unitType.id ?? null;
   const narrativeApproved = payload?.narrative.document?.status === "approved";
@@ -170,6 +172,14 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
     };
   }, [reportId, applyAssemble]);
 
+  function showActionError(err: unknown, fallback: string) {
+    const msg = toUserFacingError(err, fallback);
+    setActionError(msg);
+    setMessage(null);
+    toast.error(msg);
+    return msg;
+  }
+
   async function generate(preserveUserEdits: boolean, opts?: { silentBusy?: boolean }) {
     if (!reportId) return;
     if (!opts?.silentBusy) {
@@ -177,6 +187,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
       setBusy(true);
     }
     setMessage(null);
+    setActionError(null);
     const idempotencyKey = newIdempotencyKey();
     try {
       const res = await fetch(`/api/reports/${reportId}/narrative`, {
@@ -196,7 +207,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
       );
       await loadAssemble(reportId);
     } catch (e) {
-      setMessage(toUserFacingError(e, "Could not generate narrative"));
+      showActionError(e, "Could not generate narrative");
       if (opts?.silentBusy) throw e;
     } finally {
       if (!opts?.silentBusy) setBusy(false);
@@ -207,6 +218,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
     if (!reportId) return;
     setBusy(true);
     setMessage(null);
+    setActionError(null);
     try {
       const res = await fetch(`/api/reports/${reportId}`, {
         method: "PATCH",
@@ -228,7 +240,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
         );
       }
     } catch (e) {
-      setMessage(toUserFacingError(e, "Could not save rent range"));
+      showActionError(e, "Could not save rent range");
     } finally {
       setBusy(false);
     }
@@ -238,6 +250,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
     if (!reportId || !sections || busy) return;
     setBusy(true);
     setMessage(null);
+    setActionError(null);
     try {
       const res = await fetch(`/api/reports/${reportId}/narrative`, {
         method: "PATCH",
@@ -249,7 +262,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
       setMessage("Narrative edits saved");
       await loadAssemble(reportId);
     } catch (e) {
-      setMessage(toUserFacingError(e, "Could not save narrative edits"));
+      showActionError(e, "Could not save narrative edits");
     } finally {
       setBusy(false);
     }
@@ -259,6 +272,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
     if (!reportId || busy) return;
     setBusy(true);
     setMessage(null);
+    setActionError(null);
     try {
       const res = await fetch(`/api/reports/${reportId}/snapshot`, {
         method: "POST",
@@ -271,7 +285,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
       );
       await loadAssemble(reportId);
     } catch (e) {
-      setMessage(toUserFacingError(e, "Could not lock report snapshot"));
+      showActionError(e, "Could not lock report snapshot");
     } finally {
       setBusy(false);
     }
@@ -279,15 +293,30 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
 
   async function approve() {
     if (!reportId || busy) return;
+    if (payload?.pricing.recommendationSource !== "manual_pkl") {
+      showActionError(
+        "Set and save the recommended rent range before approving.",
+        "Set and save the recommended rent range before approving.",
+      );
+      return;
+    }
+    if (payload?.report.status === "saved_to_drive") {
+      showActionError(
+        "This report is already saved to Google Drive. Start a new report run if you need changes.",
+        "This report is already saved to Google Drive. Start a new report run if you need changes.",
+      );
+      return;
+    }
     setBusy(true);
     setMessage(null);
+    setActionError(null);
     try {
       // Server approves + locks snapshot atomically (rolls back approval on lock failure).
       const res = await fetch(`/api/reports/${reportId}/narrative/approve`, {
         method: "POST",
         headers: idempotentHeaders(newIdempotencyKey()),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
       if (!res.ok) throw new Error(apiErrorMessage(json, "Could not approve narrative"));
       const version = json.data?.snapshot?.version;
       await loadAssemble(reportId);
@@ -302,14 +331,15 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
         reportRunId: reportId,
         unitTypeId: nextUnitTypeId,
       });
-      setMessage(
+      const successMsg =
         version != null
           ? `Narrative approved (version ${version}). Opening final review…`
-          : "Narrative approved. Opening final review…",
-      );
+          : "Narrative approved. Opening final review…";
+      setMessage(successMsg);
+      toast.success(successMsg);
       router.push(nextHref);
     } catch (e) {
-      setMessage(toUserFacingError(e, "Could not approve narrative"));
+      showActionError(e, "Could not approve narrative");
     } finally {
       setBusy(false);
     }
@@ -319,6 +349,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
     if (!reportId || busy) return;
     setBusy(true);
     setMessage(null);
+    setActionError(null);
     try {
       const res = await fetch(`/api/reports/${reportId}/narrative/reject`, { method: "POST" });
       const json = await res.json();
@@ -326,7 +357,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
       setMessage("Narrative rejected");
       await loadAssemble(reportId);
     } catch (e) {
-      setMessage(toUserFacingError(e, "Could not reject narrative"));
+      showActionError(e, "Could not reject narrative");
     } finally {
       setBusy(false);
     }
@@ -534,7 +565,7 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
                           Send back for edits
                         </Button>
                       ) : null}
-                      {narrativeApproved ? (
+                      {narrativeApproved && payload?.report.status !== "saved_to_drive" ? (
                         <Button
                           variant="outline"
                           onClick={() => void approve()}
@@ -546,6 +577,15 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
                     </>
                   )}
                 </div>
+                {actionError ? (
+                  <p
+                    className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900"
+                    role="alert"
+                  >
+                    {actionError}
+                  </p>
+                ) : null}
+                {message ? <p className="text-sm text-ink-muted">{message}</p> : null}
                 {payload?.narrative.document ? (
                   <p className="text-xs text-ink-muted">
                     Status: {labelNarrativeStatus(payload.narrative.document.status)}
@@ -586,7 +626,6 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
                       Save the rent range above to draft the narrative automatically.
                     </p>
                   )}
-                {message ? <p className="text-xs text-ink-muted">{message}</p> : null}
               </CardContent>
             </Card>
 

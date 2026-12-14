@@ -1,29 +1,21 @@
 import { describe, expect, it } from "vitest";
-
-/**
- * Pure helper mirrors the fingerprint used by createReportContentSnapshot
- * so repeated approvals with the same approved narrative reuse one lock.
- */
-function snapshotNarrativeFingerprint(payload: unknown): string | null {
-  if (!payload || typeof payload !== "object") return null;
-  const narrative = (payload as {
-    narrative?: { document?: { approvedAt?: string | null; inputFingerprint?: string | null }; inputFingerprint?: string };
-  }).narrative;
-  const fp = narrative?.inputFingerprint ?? narrative?.document?.inputFingerprint ?? null;
-  const approvedAt = narrative?.document?.approvedAt ?? null;
-  if (!fp && !approvedAt) return null;
-  return `${fp ?? ""}|${approvedAt ?? ""}`;
-}
+import { snapshotNarrativeFingerprint } from "@/lib/reports/narrative-workflow";
+import { PDF_LAYOUT_VERSION } from "@/lib/pdf/brand";
 
 describe("snapshot approval fingerprint", () => {
-  it("matches identical approved narratives for reuse", () => {
+  it("matches identical approved narratives for reuse when layout matches", () => {
     const payload = {
       narrative: {
         inputFingerprint: "abc",
         document: { approvedAt: "2026-11-18T00:00:00.000Z", inputFingerprint: "abc" },
       },
+      property: { photoPaths: ["a.jpg"] },
+      comparables: { approvedIncluded: [{ photoPaths: ["c1.jpg"] }] },
+      snapshotMeta: { layoutVersion: PDF_LAYOUT_VERSION },
     };
-    expect(snapshotNarrativeFingerprint(payload)).toBe("abc|2026-11-18T00:00:00.000Z");
+    expect(snapshotNarrativeFingerprint(payload)).toBe(
+      `abc|2026-11-18T00:00:00.000Z|a.jpg::c1.jpg|layout:${PDF_LAYOUT_VERSION}`,
+    );
     expect(snapshotNarrativeFingerprint(payload)).toBe(
       snapshotNarrativeFingerprint(structuredClone(payload)),
     );
@@ -35,13 +27,34 @@ describe("snapshot approval fingerprint", () => {
         inputFingerprint: "abc",
         document: { approvedAt: "2026-11-18T00:00:00.000Z" },
       },
+      snapshotMeta: { layoutVersion: PDF_LAYOUT_VERSION },
     };
     const b = {
       narrative: {
         inputFingerprint: "abc",
         document: { approvedAt: "2026-11-18T01:00:00.000Z" },
       },
+      snapshotMeta: { layoutVersion: PDF_LAYOUT_VERSION },
     };
     expect(snapshotNarrativeFingerprint(a)).not.toBe(snapshotNarrativeFingerprint(b));
+  });
+
+  it("differs when layout version is missing on older snapshots", () => {
+    const withLayout = {
+      narrative: {
+        inputFingerprint: "abc",
+        document: { approvedAt: "2026-11-18T00:00:00.000Z" },
+      },
+      snapshotMeta: { layoutVersion: PDF_LAYOUT_VERSION },
+    };
+    const legacy = {
+      narrative: {
+        inputFingerprint: "abc",
+        document: { approvedAt: "2026-11-18T00:00:00.000Z" },
+      },
+    };
+    expect(snapshotNarrativeFingerprint(withLayout)).not.toBe(
+      snapshotNarrativeFingerprint(legacy),
+    );
   });
 });
