@@ -51,8 +51,37 @@ const TECHNICAL_PATTERNS: Array<{ re: RegExp; message: string }> = [
       "Report data changed after this draft was written. Regenerate or edit the narrative, then approve again.",
   },
   {
-    re: /snapshot.*(validation|immutable|required)|finalization blocked|complete all required/i,
+    re: /snapshot.*(validation|immutable|required)|finalization blocked|Final PDF blocked|complete all required/i,
     message: "Please complete all required report details before finalizing.",
+  },
+  {
+    re: /Acknowledge remaining item:\s*missing_weekly/i,
+    message:
+      "Confirm that weekly marketing figures are missing before generating the final PDF.",
+  },
+  {
+    re: /Acknowledge remaining item:\s*distant_comps/i,
+    message:
+      "Confirm distant comparables (over 10 miles) before generating the final PDF.",
+  },
+  {
+    re: /Acknowledge remaining item:\s*suspicious_sqft/i,
+    message:
+      "Confirm unusual square-footage comps before generating the final PDF.",
+  },
+  {
+    re: /Acknowledge remaining item:\s*defer_pending_comps/i,
+    message:
+      "Confirm leaving pending listings out of this report before generating the final PDF.",
+  },
+  {
+    re: /Acknowledge remaining item:\s*multi_source_rent_gap/i,
+    message:
+      "Confirm same-building rent differences before generating the final PDF.",
+  },
+  {
+    re: /Acknowledge remaining item:\s*\w+/i,
+    message: "Confirm the remaining data warnings before generating the final PDF.",
   },
   {
     re: /PGRST|schema cache|postgrest|could not find the table|postgres|sqlstate|relation \"/i,

@@ -41,10 +41,10 @@ function stepForFinalizationBlocker(message: string): {
   label: string;
 } | null {
   const m = message.toLowerCase();
-  if (m.includes("comparable") || m.includes("pricing set")) {
+  if (m.includes("comparable") || m.includes("pricing set") || m.includes("miles") || m.includes("square footage")) {
     return { stepId: "comparables", label: "Confirm comparable data" };
   }
-  if (m.includes("rent difference") || m.includes("conflict")) {
+  if (m.includes("rent difference") || m.includes("conflict") || m.includes("same-building")) {
     return { stepId: "conflicts", label: "Resolve rent conflicts" };
   }
   if (m.includes("recommended rent") || m.includes("rent range")) {
@@ -63,6 +63,28 @@ function stepForFinalizationBlocker(message: string): {
     return { stepId: "subject-photos", label: "Choose subject photos" };
   }
   return null;
+}
+
+/** Staff-facing labels for acknowledgeable finalization warnings. */
+const ACK_WARNING_LABELS: Record<string, string> = {
+  missing_weekly:
+    "Weekly marketing figures for this period are missing — finalize without inventing them.",
+  defer_pending_comps:
+    "Leave remaining pending listings out of this report (they stay available to review later).",
+  distant_comps:
+    "Some approved comps are more than 10 miles away — include them in this final PDF anyway.",
+  suspicious_sqft:
+    "Some comps have unusual square footage — include them in this final PDF anyway.",
+  multi_source_rent_gap:
+    "Same-building sources differ on rent — proceed with the current selections.",
+  placeholder_narrative:
+    "Narrative still has placeholder wording — finalize with the current text.",
+  photos_unavailable:
+    "Some photographs could not be loaded — finalize without them.",
+};
+
+function labelAckWarningKey(key: string): string {
+  return ACK_WARNING_LABELS[key] ?? `Confirm “${key.replace(/_/g, " ")}” before generating the final PDF.`;
 }
 
 type ReportOption = {
@@ -149,8 +171,8 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
   /** Active report for PDF actions — always mirrors URL when present. */
   const reportId = urlReportId;
   const [showStartReport, setShowStartReport] = useState(false);
-  const [ackMissingWeekly, setAckMissingWeekly] = useState(false);
-  const [ackDeferPending, setAckDeferPending] = useState(false);
+  /** Keys staff confirmed for acknowledgeable readiness warnings. */
+  const [ackedWarningKeys, setAckedWarningKeys] = useState<Record<string, boolean>>({});
   const [status, setStatus] = useState<{
     assemblyStatus?: string;
     finalization?: {
@@ -529,17 +551,20 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
           },
           body: JSON.stringify({
             forceRegenerate: true,
-            acknowledgedWarningKeys: [
-              ...(ackMissingWeekly ? ["missing_weekly"] : []),
-              ...(ackDeferPending ? ["defer_pending_comps"] : []),
-            ],
+            acknowledgedWarningKeys: Object.entries(ackedWarningKeys)
+              .filter(([, on]) => on)
+              .map(([key]) => key),
           }),
         });
         const json = await res.json();
         if (!res.ok) {
           const blockers = json?.error?.details?.blockers;
-          const blockerText = Array.isArray(blockers) ? blockers.join("; ") : null;
-          const raw = apiErrorMessage(json, blockerText ?? "Could not finalize PDF");
+          const blockerText =
+            Array.isArray(blockers) && blockers.length > 0
+              ? blockers.map((b: string) => toUserFacingError(b, b)).join(" ")
+              : null;
+          const raw =
+            blockerText || apiErrorMessage(json, "Could not finalize PDF");
           if (/snapshot/i.test(raw)) {
             throw new Error(
               "Lock a snapshot after approving the narrative, then store the final PDF.",
@@ -1036,8 +1061,7 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                     onChange={(e) => {
                       const next = reports.find((r) => r.id === e.target.value);
                       if (!next) return;
-                      setAckMissingWeekly(false);
-                      setAckDeferPending(false);
+                      setAckedWarningKeys({});
                       openGuidedReport(next, "download");
                     }}
                   >
@@ -1050,19 +1074,14 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                 </div>
 
                 {(() => {
-                  const needsWeeklyAck =
-                    status?.finalization?.acknowledgeableKeys?.includes("missing_weekly") ??
-                    false;
-                  const needsDeferAck =
-                    status?.finalization?.acknowledgeableKeys?.includes(
-                      "defer_pending_comps",
-                    ) ?? false;
+                  const pendingAckKeys = status?.finalization?.acknowledgeableKeys ?? [];
+                  const allPendingAcked =
+                    pendingAckKeys.length === 0 ||
+                    pendingAckKeys.every((key) => ackedWarningKeys[key]);
                   const canGenerateFinal = Boolean(
                     reportId &&
                       (status?.finalization?.ok ||
-                        (Boolean(status?.finalization?.readyAfterAck) &&
-                          (!needsWeeklyAck || ackMissingWeekly) &&
-                          (!needsDeferAck || ackDeferPending))),
+                        (Boolean(status?.finalization?.readyAfterAck) && allPendingAcked)),
                   );
                   const blockers = status?.finalization?.blockers ?? [];
                   const hardBlocked = blockers.length > 0;
@@ -1070,8 +1089,8 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                     !canGenerateFinal &&
                     !hardBlocked &&
                     Boolean(status?.finalization?.readyAfterAck) &&
-                    ((needsWeeklyAck && !ackMissingWeekly) ||
-                      (needsDeferAck && !ackDeferPending));
+                    pendingAckKeys.length > 0 &&
+                    !allPendingAcked;
                   const unknownBlock =
                     !canGenerateFinal &&
                     Boolean(status) &&
@@ -1189,7 +1208,7 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                       </div>
                     ) : null}
 
-                    {waitingOnAck || needsWeeklyAck || needsDeferAck ? (
+                    {pendingAckKeys.length > 0 ? (
                       <div
                         className={`rounded-lg border p-3 text-sm ${
                           waitingOnAck
@@ -1206,38 +1225,28 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                           />
                           <div className="min-w-0 space-y-2">
                             <p className="font-semibold">
-                              {waitingOnAck
-                                ? "Confirm the items below to unlock the final PDF"
-                                : "Optional confirmations"}
+                              Confirm each item below to unlock the final PDF
                             </p>
-                            {needsDeferAck ? (
-                              <label className="flex items-start gap-2">
+                            <p className="text-xs opacity-90">
+                              These are data warnings, not optional extras — the final PDF stays
+                              locked until each one is confirmed.
+                            </p>
+                            {pendingAckKeys.map((key) => (
+                              <label key={key} className="flex items-start gap-2">
                                 <input
                                   type="checkbox"
                                   className="mt-0.5"
-                                  checked={ackDeferPending}
-                                  onChange={(e) => setAckDeferPending(e.target.checked)}
+                                  checked={Boolean(ackedWarningKeys[key])}
+                                  onChange={(e) =>
+                                    setAckedWarningKeys((prev) => ({
+                                      ...prev,
+                                      [key]: e.target.checked,
+                                    }))
+                                  }
                                 />
-                                <span>
-                                  Leave remaining pending listings out of this report (they stay
-                                  available to review later).
-                                </span>
+                                <span>{labelAckWarningKey(key)}</span>
                               </label>
-                            ) : null}
-                            {needsWeeklyAck ? (
-                              <label className="flex items-start gap-2">
-                                <input
-                                  type="checkbox"
-                                  className="mt-0.5"
-                                  checked={ackMissingWeekly}
-                                  onChange={(e) => setAckMissingWeekly(e.target.checked)}
-                                />
-                                <span>
-                                  I understand weekly marketing figures for this period are missing
-                                  and want to finalize anyway (they will not be invented).
-                                </span>
-                              </label>
-                            ) : null}
+                            ))}
                           </div>
                         </div>
                       </div>
