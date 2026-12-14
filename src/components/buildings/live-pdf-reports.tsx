@@ -1,12 +1,14 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2, Download, HardDrive } from "lucide-react";
+import { AlertCircle, Building2, Download, HardDrive } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { GuidedReportChrome } from "@/components/buildings/guided-report-chrome";
 import { GuidedStepNav } from "@/components/buildings/guided-step-nav";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -14,7 +16,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { usePendingAction } from "@/hooks/use-pending-action";
-import { hrefForReportStep } from "@/lib/reports/guided-workflow";
+import {
+  hrefForReportStep,
+  type ReportStepId,
+} from "@/lib/reports/guided-workflow";
 import {
   isDraftReportStatus,
   isFinalizedReportStatus,
@@ -29,6 +34,36 @@ import {
 import { labelAssemblyStatus, labelNarrativeStatus, labelReportStatus } from "@/lib/ui/status-labels";
 import { apiErrorMessage, toUserFacingError } from "@/lib/ui/user-facing-error";
 import { toast } from "sonner";
+
+/** Map finalization blocker copy to the guided step staff should open next. */
+function stepForFinalizationBlocker(message: string): {
+  stepId: ReportStepId;
+  label: string;
+} | null {
+  const m = message.toLowerCase();
+  if (m.includes("comparable") || m.includes("pricing set")) {
+    return { stepId: "comparables", label: "Confirm comparable data" };
+  }
+  if (m.includes("rent difference") || m.includes("conflict")) {
+    return { stepId: "conflicts", label: "Resolve rent conflicts" };
+  }
+  if (m.includes("recommended rent") || m.includes("rent range")) {
+    return { stepId: "pricing", label: "Set pricing recommendation" };
+  }
+  if (m.includes("narrative")) {
+    return { stepId: "pricing", label: "Review and approve narrative" };
+  }
+  if (m.includes("weekly")) {
+    return { stepId: "weekly", label: "Review weekly performance" };
+  }
+  if (m.includes("upload") || m.includes("source document")) {
+    return { stepId: "upload", label: "Upload documents" };
+  }
+  if (m.includes("photo")) {
+    return { stepId: "subject-photos", label: "Choose subject photos" };
+  }
+  return null;
+}
 
 type ReportOption = {
   id: string;
@@ -936,13 +971,43 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                   </select>
                 </div>
 
+                {(() => {
+                  const needsWeeklyAck =
+                    status?.finalization?.acknowledgeableKeys?.includes("missing_weekly") ??
+                    false;
+                  const needsDeferAck =
+                    status?.finalization?.acknowledgeableKeys?.includes(
+                      "defer_pending_comps",
+                    ) ?? false;
+                  const canGenerateFinal = Boolean(
+                    reportId &&
+                      (status?.finalization?.ok ||
+                        (Boolean(status?.finalization?.readyAfterAck) &&
+                          (!needsWeeklyAck || ackMissingWeekly) &&
+                          (!needsDeferAck || ackDeferPending))),
+                  );
+                  const blockers = status?.finalization?.blockers ?? [];
+                  const hardBlocked = blockers.length > 0;
+                  const waitingOnAck =
+                    !canGenerateFinal &&
+                    !hardBlocked &&
+                    Boolean(status?.finalization?.readyAfterAck) &&
+                    ((needsWeeklyAck && !ackMissingWeekly) ||
+                      (needsDeferAck && !ackDeferPending));
+
+                  return (
+                    <>
                 {statusLoading && !status ? (
                   <div className="text-sm text-ink-muted" aria-live="polite">
                     Checking whether this report is ready…
                   </div>
                 ) : statusError && !status ? (
-                  <div className="rounded-lg border border-border bg-surface-muted/50 p-3 text-sm">
-                    <p className="text-ink-muted">{statusError}</p>
+                  <div
+                    className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900"
+                    role="alert"
+                  >
+                    <p className="font-medium">Could not check readiness</p>
+                    <p className="mt-1 text-rose-800">{statusError}</p>
                     <Button
                       className="mt-2"
                       size="sm"
@@ -954,79 +1019,146 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                     </Button>
                   </div>
                 ) : status ? (
-                  <div className="rounded-lg border border-border bg-surface-muted/50 p-3 text-sm">
-                    <div>
-                      Report data:{" "}
-                      {status.assemblyStatus
-                        ? labelAssemblyStatus(status.assemblyStatus)
-                        : "—"}
+                  <div className="space-y-3" aria-live="polite">
+                    <div className="rounded-lg border border-border bg-surface-muted/50 p-3 text-sm">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-navy">Ready for final PDF</span>
+                        <Badge variant={canGenerateFinal ? "success" : "warning"}>
+                          {canGenerateFinal ? "Yes — ready to generate" : "Not yet"}
+                        </Badge>
+                      </div>
+                      <div className="mt-2 space-y-1 text-ink-muted">
+                        <div>
+                          Report data:{" "}
+                          {status.assemblyStatus
+                            ? labelAssemblyStatus(status.assemblyStatus)
+                            : "—"}
+                        </div>
+                        <div>
+                          Approved buildings in pricing set:{" "}
+                          {status.eligibleGroupedCount ?? "—"}
+                        </div>
+                        <div>
+                          Narrative:{" "}
+                          {status.narrativeStatus
+                            ? labelNarrativeStatus(status.narrativeStatus)
+                            : "Not started"}
+                        </div>
+                      </div>
+                      <Button
+                        className="mt-2"
+                        size="sm"
+                        variant="ghost"
+                        pending={statusLoading}
+                        onClick={() => setStatusTick((n) => n + 1)}
+                      >
+                        Refresh status
+                      </Button>
                     </div>
-                    <div>
-                      Approved buildings in pricing set: {status.eligibleGroupedCount ?? "—"}
-                    </div>
-                    <div>
-                      Narrative:{" "}
-                      {status.narrativeStatus
-                        ? labelNarrativeStatus(status.narrativeStatus)
-                        : "Not started"}
-                    </div>
-                    <div>
-                      Ready for final PDF:{" "}
-                      {status.finalization?.ok ||
-                      ((ackMissingWeekly ||
-                        !status.finalization?.acknowledgeableKeys?.includes("missing_weekly")) &&
-                        (ackDeferPending ||
-                          !status.finalization?.acknowledgeableKeys?.includes(
-                            "defer_pending_comps",
-                          )) &&
-                        status.finalization?.readyAfterAck)
-                        ? "Yes"
-                        : "Not yet"}
-                    </div>
-                    {status.finalization && status.finalization.blockers.length > 0 ? (
-                      <ul className="mt-2 list-disc pl-5 text-xs text-ink-muted">
-                        {status.finalization.blockers.map((b) => (
-                          <li key={b}>{toUserFacingError(b, b)}</li>
-                        ))}
-                      </ul>
+
+                    {hardBlocked ? (
+                      <div
+                        className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+                        role="alert"
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
+                          <div className="min-w-0 space-y-2">
+                            <p className="font-semibold">
+                              Finish these items before generating the final PDF
+                            </p>
+                            <p className="text-amber-900/90">
+                              The gold button stays unavailable until each item below is resolved.
+                              You can still preview a draft PDF.
+                            </p>
+                            <ul className="space-y-2">
+                              {blockers.map((b) => {
+                                const text = toUserFacingError(b, b);
+                                const step = stepForFinalizationBlocker(b);
+                                const href = step
+                                  ? hrefForReportStep({
+                                      propertyId,
+                                      stepId: step.stepId,
+                                      reportRunId: reportId,
+                                      unitTypeId: urlUnitTypeId,
+                                    })
+                                  : null;
+                                return (
+                                  <li
+                                    key={b}
+                                    className="rounded-md border border-amber-200 bg-white/70 px-3 py-2"
+                                  >
+                                    <p className="font-medium text-amber-950">{text}</p>
+                                    {href && step ? (
+                                      <Link
+                                        href={href}
+                                        className="mt-1 inline-block text-sm font-medium text-navy underline-offset-2 hover:underline"
+                                      >
+                                        Go to {step.label} →
+                                      </Link>
+                                    ) : null}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
                     ) : null}
-                    {status.finalization?.acknowledgeableKeys?.includes("defer_pending_comps") ? (
-                      <label className="mt-3 flex items-start gap-2 text-xs text-ink-muted">
-                        <input
-                          type="checkbox"
-                          className="mt-0.5"
-                          checked={ackDeferPending}
-                          onChange={(e) => setAckDeferPending(e.target.checked)}
-                        />
-                        <span>
-                          Leave remaining pending listings out of this report (they stay available
-                          to review later).
-                        </span>
-                      </label>
+
+                    {waitingOnAck || needsWeeklyAck || needsDeferAck ? (
+                      <div
+                        className={`rounded-lg border p-3 text-sm ${
+                          waitingOnAck
+                            ? "border-amber-300 bg-amber-50 text-amber-950"
+                            : "border-border bg-white text-ink"
+                        }`}
+                        role={waitingOnAck ? "alert" : undefined}
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertCircle
+                            className={`mt-0.5 h-4 w-4 shrink-0 ${
+                              waitingOnAck ? "text-amber-800" : "text-ink-muted"
+                            }`}
+                          />
+                          <div className="min-w-0 space-y-2">
+                            <p className="font-semibold">
+                              {waitingOnAck
+                                ? "Confirm the items below to unlock the final PDF"
+                                : "Optional confirmations"}
+                            </p>
+                            {needsDeferAck ? (
+                              <label className="flex items-start gap-2">
+                                <input
+                                  type="checkbox"
+                                  className="mt-0.5"
+                                  checked={ackDeferPending}
+                                  onChange={(e) => setAckDeferPending(e.target.checked)}
+                                />
+                                <span>
+                                  Leave remaining pending listings out of this report (they stay
+                                  available to review later).
+                                </span>
+                              </label>
+                            ) : null}
+                            {needsWeeklyAck ? (
+                              <label className="flex items-start gap-2">
+                                <input
+                                  type="checkbox"
+                                  className="mt-0.5"
+                                  checked={ackMissingWeekly}
+                                  onChange={(e) => setAckMissingWeekly(e.target.checked)}
+                                />
+                                <span>
+                                  I understand weekly marketing figures for this period are missing
+                                  and want to finalize anyway (they will not be invented).
+                                </span>
+                              </label>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
                     ) : null}
-                    {status.finalization?.acknowledgeableKeys?.includes("missing_weekly") ? (
-                      <label className="mt-3 flex items-start gap-2 text-xs text-ink-muted">
-                        <input
-                          type="checkbox"
-                          className="mt-0.5"
-                          checked={ackMissingWeekly}
-                          onChange={(e) => setAckMissingWeekly(e.target.checked)}
-                        />
-                        <span>
-                          I understand weekly marketing figures for this period are missing and
-                          want to finalize anyway (they will not be invented).
-                        </span>
-                      </label>
-                    ) : null}
-                    <Button
-                      className="mt-2"
-                      size="sm"
-                      variant="ghost"
-                      pending={statusLoading}
-                      onClick={() => setStatusTick((n) => n + 1)}
-                    >
-                      Refresh status
-                    </Button>
                   </div>
                 ) : (
                   <div className="text-sm text-ink-muted" aria-live="polite">
@@ -1034,57 +1166,63 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                   </div>
                 )}
 
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="gold"
-                    onClick={() => void finalize()}
-                    pending={pending}
-                    disabled={
-                      !reportId ||
-                      !(
-                        status?.finalization?.ok ||
-                        (Boolean(status?.finalization?.readyAfterAck) &&
-                          (!status?.finalization?.acknowledgeableKeys?.includes(
-                            "missing_weekly",
-                          ) ||
-                            ackMissingWeekly) &&
-                          (!status?.finalization?.acknowledgeableKeys?.includes(
-                            "defer_pending_comps",
-                          ) ||
-                            ackDeferPending))
-                      )
-                    }
-                  >
-                    <Download className="h-4 w-4" />
-                    Generate and download final PDF
-                  </Button>
-                  {drive?.finalPdfStored ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="gold"
+                      onClick={() => void finalize()}
+                      pending={pending}
+                      disabled={!canGenerateFinal}
+                      title={
+                        canGenerateFinal
+                          ? "Generate and download the final PDF"
+                          : hardBlocked
+                            ? "Resolve the items listed above first"
+                            : waitingOnAck
+                              ? "Check the confirmation boxes above first"
+                              : "Report is not ready for a final PDF yet"
+                      }
+                    >
+                      <Download className="h-4 w-4" />
+                      Generate and download final PDF
+                    </Button>
+                    {drive?.finalPdfStored ? (
+                      <Button
+                        variant="outline"
+                        onClick={() => void downloadFinalPdf()}
+                        pending={pending}
+                        disabled={!reportId}
+                      >
+                        Download final PDF
+                      </Button>
+                    ) : null}
                     <Button
                       variant="outline"
-                      onClick={() => void downloadFinalPdf()}
+                      onClick={() => void generateDraft()}
                       pending={pending}
                       disabled={!reportId}
                     >
-                      Download final PDF
+                      Preview draft PDF
                     </Button>
-                  ) : null}
-                  <Button
-                    variant="outline"
-                    onClick={() => void generateDraft()}
-                    pending={pending}
-                    disabled={!reportId}
-                  >
-                    Preview draft PDF
-                  </Button>
-                  {status?.narrativeStatus === "approved" ? (
-                    <Button
-                      variant="outline"
-                      onClick={() => void lockSnapshot()}
-                      pending={pending}
-                      disabled={!reportId}
-                    >
-                      Refresh approved version
-                    </Button>
+                    {status?.narrativeStatus === "approved" ? (
+                      <Button
+                        variant="outline"
+                        onClick={() => void lockSnapshot()}
+                        pending={pending}
+                        disabled={!reportId}
+                      >
+                        Refresh approved version
+                      </Button>
+                    ) : null}
+                  </div>
+                  {!canGenerateFinal && status ? (
+                    <p className="text-sm text-amber-900" role="status">
+                      {hardBlocked
+                        ? "Final PDF is locked until the highlighted issues above are fixed."
+                        : waitingOnAck
+                          ? "Final PDF unlocks after you check the confirmation boxes above."
+                          : "Final PDF is not ready yet — refresh status or finish earlier report steps."}
+                    </p>
                   ) : null}
                 </div>
                 {message ? (
@@ -1092,6 +1230,9 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                     {message}
                   </p>
                 ) : null}
+                    </>
+                  );
+                })()}
               </CardContent>
             </Card>
 
