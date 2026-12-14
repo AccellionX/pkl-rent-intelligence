@@ -321,7 +321,7 @@ export function buildReportHtml(opts: {
                 <tr><td>Email leads</td><td>${num(latest.zillow.weekly.emailLeads)}</td><td>${num(latest.zillow.listingToDate.emailLeads)}</td></tr>
                 <tr><td>Ad impressions</td><td>${num(latest.zillow.weekly.adImpressions)}</td><td>—</td></tr>
                 <tr><td>Ad clicks</td><td>${num(latest.zillow.weekly.adClicks)}</td><td>—</td></tr>
-                <tr><td>Views → leads</td><td>${escapeHtml(conversionWeekPct)}</td><td>${escapeHtml(conversionToDatePct)}</td></tr>
+                <tr><td>Views to leads</td><td>${escapeHtml(conversionWeekPct)}</td><td>${escapeHtml(conversionToDatePct)}</td></tr>
               </tbody>
             </table>
           </div>
@@ -595,7 +595,13 @@ ${draftBanner}
   <header class="doc">
     <div class="titles">
       <h1>Rental Pricing Analysis</h1>
-      <div class="sub">${escapeHtml(payload.property.name)} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath</div>
+      <div class="sub">${escapeHtml(
+        payload.property.marketingName?.trim() &&
+          payload.property.marketingName.trim().toLowerCase() !==
+            payload.property.name.trim().toLowerCase()
+          ? `${payload.property.marketingName.trim()} (${payload.property.name})`
+          : payload.property.name,
+      )} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath</div>
       <p class="meta">${escapeHtml(payload.property.addressLine1)}, ${escapeHtml(payload.property.city)}, ${escapeHtml(payload.property.state)} ${escapeHtml(payload.property.postalCode)} · Prepared by ${escapeHtml(prepared)} · ${escapeHtml(preparedDate)}</p>
     </div>
     ${logo ? `<img class="logo" src="${logo}" alt="${escapeHtml(PDF_BRAND.company)}" />` : `<div class="company">${escapeHtml(PDF_BRAND.company.toUpperCase())}</div>`}
@@ -642,6 +648,7 @@ ${draftBanner}
     <tbody>${unitsRows || "<tr><td colspan=7>No available units</td></tr>"}</tbody>
   </table>
 
+  <div style="page-break-before: always;"></div>
   <h2>Our recommendation</h2>
   <div class="rec avoid-break">
     <p class="big">${money(payload.pricing.recommendedRentLow)} – ${money(payload.pricing.recommendedRentHigh)} / month</p>

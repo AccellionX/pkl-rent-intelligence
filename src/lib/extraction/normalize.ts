@@ -61,21 +61,33 @@ export function normalizeAddress(raw: string | null | undefined): NormalizedAddr
     .trim();
 
   // HelloData map cards often emit "City, ST, 02920" (comma between state and ZIP).
-  const canonical = trimmed.replace(
+  // Rentometer CSV often appends ", USA" after the ZIP.
+  let canonical = trimmed.replace(
     /,\s*([A-Za-z]{2})\s*,\s*(\d{5}(?:-\d{4})?)\b/,
     ", $1 $2",
   );
+  canonical = canonical.replace(/,?\s*USA\s*$/i, "").trim();
+
   const parts = canonical.split(",").map((p) => p.trim()).filter(Boolean);
   let city: string | null = null;
   let state: string | null = null;
   let postalCode: string | null = null;
   const line1: string | null = parts[0] ?? canonical;
 
-  if (parts.length >= 3) {
+  // Prefer explicit "City, ST ZIP" when present (handles 3- or 4-part addresses).
+  const cityStateZip = canonical.match(
+    /,\s*([^,]+),\s*([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)\s*$/i,
+  );
+  if (cityStateZip) {
+    city = cityStateZip[1]!.trim();
+    state = cityStateZip[2]!.toUpperCase();
+    postalCode = cityStateZip[3]!;
+  } else if (parts.length >= 3) {
     city = parts[parts.length - 2] ?? null;
     const stateZip = parts[parts.length - 1] ?? "";
-    const stateZipMatch = stateZip.match(/^([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)(?:\s+USA)?$/i)
-      ?? stateZip.match(/^([A-Za-z]{2})$/);
+    const stateZipMatch =
+      stateZip.match(/^([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/i) ??
+      stateZip.match(/^([A-Za-z]{2})$/);
     if (stateZipMatch) {
       state = stateZipMatch[1]!.toUpperCase();
       postalCode = stateZipMatch[2] ?? null;
@@ -88,6 +100,16 @@ export function normalizeAddress(raw: string | null | undefined): NormalizedAddr
       city = inline[1]!;
       state = inline[2]!.toUpperCase();
       postalCode = inline[3]!;
+    }
+  }
+
+  // Guard: never keep "RI 02906" as a city when state/ZIP were mis-split.
+  if (city && /^[A-Za-z]{2}\s+\d{5}/.test(city)) {
+    const m = city.match(/^([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/i);
+    if (m) {
+      state = state ?? m[1]!.toUpperCase();
+      postalCode = postalCode ?? m[2]!;
+      city = parts.length >= 3 ? parts[parts.length - 3] ?? null : null;
     }
   }
 

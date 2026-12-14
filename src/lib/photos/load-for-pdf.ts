@@ -83,26 +83,50 @@ export async function loadReportPhotosForPdf(
       continue;
     }
     let sniffed = sniffImage(buf);
-    // jsPDF cannot embed WebP — convert to PNG so subject/comp photos appear.
-    if (sniffed.mime === "image/webp" || data.type === "image/webp") {
-      try {
-        const sharp = (await import("sharp")).default;
-        buf = Buffer.from(await sharp(buf).png().toBuffer());
+    // jsPDF is picky: WebP unsupported; progressive/CMYK/odd JPEGs often fail silently.
+    // Re-encode everything to a baseline RGB JPEG (or PNG fallback) before embed.
+    try {
+      const sharp = (await import("sharp")).default;
+      const pipeline = sharp(buf).rotate().resize({
+        width: 1600,
+        height: 1600,
+        fit: "inside",
+        withoutEnlargement: true,
+      });
+      if (sniffed.mime === "image/png") {
+        buf = Buffer.from(await pipeline.png().toBuffer());
         sniffed = sniffImage(buf);
-      } catch (err) {
-        const reason =
-          err instanceof Error ? err.message : "Could not convert WebP photo";
-        console.error("[report-photos] webp convert failed", { reason });
+      } else {
+        buf = Buffer.from(
+          await pipeline.jpeg({ quality: 82, mozjpeg: true, force: true }).toBuffer(),
+        );
+        sniffed = sniffImage(buf);
+      }
+    } catch (err) {
+      const reason =
+        err instanceof Error ? err.message : "Could not normalize photo for PDF";
+      console.error("[report-photos] normalize failed", { reason });
+      // Keep original bytes only when already a simple JPEG/PNG sniff.
+      if (sniffed.jsPdfFormat == null) {
         failed.push({ storagePath: photo.storagePath, reason });
         continue;
       }
     }
     const mime =
-      sniffed.mime === "application/octet-stream" && data.type?.startsWith("image/")
-        ? data.type
-        : sniffed.mime === "application/octet-stream"
+      sniffed.mime === "image/png"
+        ? "image/png"
+        : sniffed.mime === "image/jpeg"
           ? "image/jpeg"
-          : sniffed.mime;
+          : sniffed.jsPdfFormat === "PNG"
+            ? "image/png"
+            : "image/jpeg";
+    if (!sniffed.jsPdfFormat && mime !== "image/jpeg" && mime !== "image/png") {
+      failed.push({
+        storagePath: photo.storagePath,
+        reason: "Unsupported image format for PDF embedding",
+      });
+      continue;
+    }
     urls[photo.storagePath] = `data:${mime};base64,${buf.toString("base64")}`;
   }
   return { urls, failed };

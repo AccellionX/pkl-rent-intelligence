@@ -291,7 +291,7 @@ describe("PDF rent-range chart", () => {
 
     const { bytes } = renderReportPdfWithJsPdf({ payload, mode: "draft" });
     const latin = Buffer.from(bytes).toString("latin1");
-    expect(latin).toMatch(/Comparable rent comparison will appear/);
+    expect(latin).toMatch(/No chart yet/);
     expect(latin).not.toMatch(/Comparable rents \(navy\)/);
   });
 });

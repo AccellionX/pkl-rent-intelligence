@@ -10,6 +10,7 @@ import {
   parseHelloDataAmenitiesFromBlock,
   parseSourceAmenitiesFromText,
 } from "@/lib/extraction/hellodata-amenities";
+import { recoverBuildingFactsFromBlock } from "@/lib/extraction/building-facts";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -178,6 +179,17 @@ export async function POST(request: Request, context: RouteContext) {
         throw validationError("unitTypeId must belong to the document property");
       }
 
+      // Recover year/units/stories from raw card text when normalized fields are null
+      // (older HelloData parses stored labels in raw_value only).
+      if (isHelloDataComp) {
+        const rawBlock =
+          typeof extraction.raw_value === "string" ? extraction.raw_value : "";
+        const facts = recoverBuildingFactsFromBlock(rawBlock);
+        if (candidate.yearBuilt == null) candidate.yearBuilt = facts.yearBuilt;
+        if (candidate.totalUnits == null) candidate.totalUnits = facts.totalUnits;
+        if (candidate.stories == null) candidate.stories = facts.stories;
+      }
+
       if (candidate.match?.matchedId) {
         comparablePropertyId = candidate.match.matchedId;
       } else if (extraction.comparable_property_id) {
@@ -266,6 +278,47 @@ export async function POST(request: Request, context: RouteContext) {
 
       if (!comparablePropertyId) {
         throw validationError("Could not resolve comparable property for approval");
+      }
+
+      // Always enrich blank building facts on the resolved comparable (matched or created).
+      {
+        const { data: existing } = await supabase
+          .from("comparable_properties")
+          .select("year_built, stories, total_units, postal_code, distance_miles, mls_number")
+          .eq("id", comparablePropertyId)
+          .maybeSingle();
+        const patch: {
+          year_built?: number;
+          stories?: number;
+          total_units?: number;
+          postal_code?: string;
+          distance_miles?: number;
+          mls_number?: string;
+        } = {};
+        if (candidate.yearBuilt != null && existing?.year_built == null) {
+          patch.year_built = candidate.yearBuilt;
+        }
+        if (candidate.stories != null && existing?.stories == null) {
+          patch.stories = candidate.stories;
+        }
+        if (candidate.totalUnits != null && existing?.total_units == null) {
+          patch.total_units = candidate.totalUnits;
+        }
+        if (candidate.address?.postalCode && !existing?.postal_code) {
+          patch.postal_code = candidate.address.postalCode;
+        }
+        if (candidate.distanceMiles != null && existing?.distance_miles == null) {
+          patch.distance_miles = candidate.distanceMiles;
+        }
+        if (isMlsListing && candidate.mlsNumber && !existing?.mls_number) {
+          patch.mls_number = candidate.mlsNumber;
+        }
+        if (Object.keys(patch).length > 0) {
+          await supabase
+            .from("comparable_properties")
+            .update(patch)
+            .eq("id", comparablePropertyId);
+        }
       }
 
       const focusBeds = Number(unitType.beds);

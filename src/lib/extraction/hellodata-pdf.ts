@@ -15,6 +15,7 @@ import { recoverPdfTextWithClaude } from "./pdf-claude-ocr";
 import { assessExtractedPdfText } from "./pdf-text-quality";
 import type { ExtractionWarning } from "./types";
 import { parseHelloDataAmenitiesFromBlock } from "./hellodata-amenities";
+import { recoverBuildingFactsFromBlock } from "./building-facts";
 
 function bedsFromLabel(label: string): number | null {
   if (/studio/i.test(label)) return 0;
@@ -356,26 +357,11 @@ function parseRentCompBuildings(
         (l) => /,\s*[A-Z]{2}\s+\d{5}/.test(l) && !isLikelyManagementLine(l),
       ) ?? null;
 
-    // Text exports jam year/units/stories: "2021 34 3". OCR recovery uses labels.
-    const jammed = part.match(/\b((?:19|20)\d{2})\s+(\d+)\s+(\d+)\b/);
-    const yearLabeled = part.match(/Year\s*Built\s*[:=]?\s*((?:19|20)\d{2})\b/i);
-    const unitsLabeled = part.match(/(?:#\s*)?Units\s*[:=]?\s*(\d+)\b/i);
-    const storiesLabeled = part.match(/Stories\s*[:=]?\s*(\d+)\b/i);
-    const yearBuilt = yearLabeled
-      ? Number(yearLabeled[1])
-      : jammed
-        ? Number(jammed[1])
-        : null;
-    const totalUnits = unitsLabeled
-      ? Number(unitsLabeled[1])
-      : jammed
-        ? Number(jammed[2])
-        : null;
-    const stories = storiesLabeled
-      ? Number(storiesLabeled[1])
-      : jammed
-        ? Number(jammed[3])
-        : null;
+    // Labeled + jammed recovery (shared helper — also used for older stored raw blocks).
+    const recovered = recoverBuildingFactsFromBlock(part);
+    const yearBuilt = recovered.yearBuilt;
+    const totalUnits = recovered.totalUnits;
+    const stories = recovered.stories;
     const similarityLabeled = part.match(/Similarity\s*[:=]?\s*(\d+(?:\.\d+)?)\s*%/i);
     const managementLabeled =
       partLines.find((l) =>

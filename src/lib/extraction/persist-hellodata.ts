@@ -323,7 +323,7 @@ export async function persistHelloDataParse(opts: {
 
   // Subject identity must use subject-associated links only.
   // Never copy comparable (or document-wide) websites into the subject property.
-  const subjectBuilding = parse.buildings.find((b) => b.isSubject);
+  const subjectBuilding = parse.buildings.find((b) => b.isSubject) ?? null;
   const subjectListingLinks = subjectBuilding?.websiteUrl
     ? extractListingUrlsFromText(subjectBuilding.websiteUrl)
     : { all: [] as string[], zillow: null, apartments: null, websites: [] as string[] };
@@ -336,6 +336,9 @@ export async function persistHelloDataParse(opts: {
       marketingName: parse.subjectName,
       address: parse.subjectAddress,
       listingLinks: subjectListingLinks,
+      yearBuilt: subjectBuilding?.yearBuilt ?? null,
+      stories: subjectBuilding?.stories ?? null,
+      unitCount: subjectBuilding?.totalUnits ?? null,
     },
   });
 

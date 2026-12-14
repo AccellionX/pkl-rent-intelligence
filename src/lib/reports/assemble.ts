@@ -11,6 +11,11 @@ import {
 import { resolveWeeklyAgent } from "@/lib/weekly/agent-notes";
 import { assertNoClientProspectPii } from "@/lib/privacy/client-report-payload";
 import { parseHelloDataAmenitiesFromBlock } from "@/lib/extraction/hellodata-amenities";
+import {
+  buildingGroupKey,
+  recoverBuildingFactsFromBlock,
+} from "@/lib/extraction/building-facts";
+import { isValidSqft, rentPerSquareFoot } from "@/lib/calculations";
 import { parseCropMetadata } from "@/lib/photos/load-for-pdf";
 import { reportInputFingerprint } from "./fingerprint";
 import { parseNarrativeDocument } from "./narrative-document";
@@ -75,57 +80,110 @@ export function ownerFacingComparableNote(notes: string | null | undefined): str
     .filter((p) => !/Created from reviewed/i.test(p))
     .filter((p) => !/Staff comparable review/i.test(p))
     .filter((p) => !/Accepted during comparable review/i.test(p))
+    .filter((p) => !/^Bulk accepted$/i.test(p))
+    .filter((p) => !/^Bulk excluded$/i.test(p))
+    .filter((p) => !/review-only until approved/i.test(p))
     .join(" · ")
     .trim();
   return cleaned || null;
 }
 
-async function loadHelloDataAmenityHints(
+const PLACEHOLDER_NARRATIVE_RE =
+  /\b(need to check|todo\b|tbd\b|fix me|placeholder|lorem ipsum|xxx+)\b/i;
+
+export function looksLikePlaceholderNarrative(text: string | null | undefined): boolean {
+  return Boolean(text?.trim() && PLACEHOLDER_NARRATIVE_RE.test(text));
+}
+
+type HelloDataCompHints = {
+  community: string[];
+  unit: string[];
+  yearBuilt: number | null;
+  totalUnits: number | null;
+  stories: number | null;
+};
+
+async function loadHelloDataCompHints(
   supabase: Client,
   organizationId: string,
   propertyId: string,
-): Promise<Map<string, { community: string[]; unit: string[] }>> {
+): Promise<{
+  byCompId: Map<string, HelloDataCompHints>;
+  subjectBuilding: HelloDataCompHints | null;
+}> {
   const { data: docs } = await supabase
     .from("source_documents")
     .select("id")
     .eq("property_id", propertyId)
     .is("superseded_by", null);
   const docIds = (docs ?? []).map((d) => d.id);
-  if (!docIds.length) return new Map();
+  if (!docIds.length) return { byCompId: new Map(), subjectBuilding: null };
 
   const { data: rows } = await supabase
     .from("extracted_values")
-    .select("comparable_property_id, raw_value, normalized_value, review_status")
+    .select("field_key, comparable_property_id, raw_value, normalized_value, review_status")
     .eq("organization_id", organizationId)
     .in("source_document_id", docIds)
-    .like("field_key", "hellodata.comp.%");
+    .or("field_key.like.hellodata.comp.%,field_key.like.hellodata.subject.building.%");
 
-  const out = new Map<string, { community: string[]; unit: string[] }>();
+  const byCompId = new Map<string, HelloDataCompHints>();
+  let subjectBuilding: HelloDataCompHints | null = null;
+
   for (const row of rows ?? []) {
-    const compId = row.comparable_property_id;
-    if (!compId) continue;
     const norm = asRecord(row.normalized_value);
-    const fromNorm = {
+    const raw = typeof row.raw_value === "string" ? row.raw_value : null;
+    const amenitiesFromNorm = {
       community: stringList(norm.communityAmenities),
       unit: stringList(norm.unitAmenities),
     };
-    let fromRaw = fromNorm;
-    if (!fromNorm.community.length && !fromNorm.unit.length) {
-      const parsed = parseHelloDataAmenitiesFromBlock(
-        typeof row.raw_value === "string" ? row.raw_value : null,
-      );
-      fromRaw = {
-        community: parsed.communityAmenities,
-        unit: parsed.unitAmenities,
-      };
+    const amenitiesFromRaw =
+      !amenitiesFromNorm.community.length && !amenitiesFromNorm.unit.length
+        ? parseHelloDataAmenitiesFromBlock(raw)
+        : { communityAmenities: [], unitAmenities: [] };
+    const factsFromNorm = {
+      yearBuilt: typeof norm.yearBuilt === "number" ? norm.yearBuilt : null,
+      totalUnits: typeof norm.totalUnits === "number" ? norm.totalUnits : null,
+      stories: typeof norm.stories === "number" ? norm.stories : null,
+    };
+    const factsFromRaw = recoverBuildingFactsFromBlock(raw);
+    const hint: HelloDataCompHints = {
+      community: [
+        ...new Set([
+          ...amenitiesFromNorm.community,
+          ...amenitiesFromRaw.communityAmenities,
+        ]),
+      ],
+      unit: [
+        ...new Set([...amenitiesFromNorm.unit, ...amenitiesFromRaw.unitAmenities]),
+      ],
+      yearBuilt: factsFromNorm.yearBuilt ?? factsFromRaw.yearBuilt,
+      totalUnits: factsFromNorm.totalUnits ?? factsFromRaw.totalUnits,
+      stories: factsFromNorm.stories ?? factsFromRaw.stories,
+    };
+
+    if (String(row.field_key).startsWith("hellodata.subject.building.")) {
+      subjectBuilding = hint;
+      continue;
     }
-    const existing = out.get(compId) ?? { community: [], unit: [] };
-    out.set(compId, {
-      community: [...new Set([...existing.community, ...fromRaw.community])],
-      unit: [...new Set([...existing.unit, ...fromRaw.unit])],
+
+    const compId = row.comparable_property_id;
+    if (!compId) continue;
+    const existing = byCompId.get(compId) ?? {
+      community: [],
+      unit: [],
+      yearBuilt: null,
+      totalUnits: null,
+      stories: null,
+    };
+    byCompId.set(compId, {
+      community: [...new Set([...existing.community, ...hint.community])],
+      unit: [...new Set([...existing.unit, ...hint.unit])],
+      yearBuilt: existing.yearBuilt ?? hint.yearBuilt,
+      totalUnits: existing.totalUnits ?? hint.totalUnits,
+      stories: existing.stories ?? hint.stories,
     });
   }
-  return out;
+  return { byCompId, subjectBuilding };
 }
 
 async function loadAcceptedMarketStats(
@@ -296,11 +354,12 @@ export async function assembleReportPayload(
     ...photoRecords.filter((p) => !p.comparablePropertyId && p.source === "mls"),
   ].map((p) => p.storagePath);
 
-  const helloAmenityHints = await loadHelloDataAmenityHints(
-    supabase,
-    report.organization_id,
-    report.property_id,
-  );
+  const { byCompId: helloCompHints, subjectBuilding: helloSubjectBuilding } =
+    await loadHelloDataCompHints(
+      supabase,
+      report.organization_id,
+      report.property_id,
+    );
 
   const photosByComp = new Map<string, string[]>();
   for (const p of photoRecords) {
@@ -356,11 +415,16 @@ export async function assembleReportPayload(
     }
     let communityAmenities = stringList(row.community_amenities);
     let unitAmenities = stringList(row.unit_amenities);
-    const amenityHint = helloAmenityHints.get(row.comparable_property_id);
-    if (amenityHint) {
-      if (!communityAmenities.length) communityAmenities = amenityHint.community;
-      if (!unitAmenities.length) unitAmenities = amenityHint.unit;
+    const hint = helloCompHints.get(row.comparable_property_id);
+    if (hint) {
+      if (!communityAmenities.length) communityAmenities = hint.community;
+      if (!unitAmenities.length) unitAmenities = hint.unit;
     }
+    const sqftForPsf =
+      row.sqft_min != null && row.sqft_max != null
+        ? (row.sqft_min + row.sqft_max) / 2
+        : row.sqft_min ?? row.sqft_max;
+    const displayPsf = rentPerSquareFoot(monthly, sqftForPsf);
     return {
       comparablePropertyId: row.comparable_property_id,
       name: comp?.name ?? "Comparable",
@@ -376,11 +440,12 @@ export async function assembleReportPayload(
       monthlyRent: monthly,
       sqftMin: row.sqft_min,
       sqftMax: row.sqft_max,
-      psf: row.psf != null ? Number(row.psf) : null,
+      // Never surface invalid $/sq ft (e.g. 90 sq ft → $10.83) in owner PDFs.
+      psf: displayPsf,
       daysOnMarket: row.days_on_market,
-      yearBuilt: comp?.year_built ?? null,
-      stories: comp?.stories ?? null,
-      totalUnits: comp?.total_units ?? null,
+      yearBuilt: comp?.year_built ?? hint?.yearBuilt ?? null,
+      stories: comp?.stories ?? hint?.stories ?? null,
+      totalUnits: comp?.total_units ?? hint?.totalUnits ?? null,
       mlsNumber: comp?.mls_number ?? null,
       isActive: comp?.is_active !== false,
       communityAmenities,
@@ -393,23 +458,27 @@ export async function assembleReportPayload(
     };
   });
 
-  const statRows = assembledComps.map((c) => ({
-    comparablePropertyId: c.comparablePropertyId,
-    addressKey: `${c.addressLine1}, ${c.city}, ${c.state}`.toLowerCase(),
-    buildingKey: c.comparablePropertyId,
-    unitTypeKey: report.unit_type_id,
-    source: c.sourceType,
-    rentMin: c.rentMin,
-    rentMax: c.rentMax,
-    sqftMin: c.sqftMin,
-    sqftMax: c.sqftMax,
-    psf: c.psf,
-    daysOnMarket: c.daysOnMarket,
-    distanceMiles: c.distanceMiles,
-    matchTier: c.matchTier,
-    hasAvailableData: c.exclusionReason !== "No unit-type data available",
-    eligibleForStats: c.includedInStats,
-  }));
+  const statRows = assembledComps.map((c) => {
+    const groupKey = buildingGroupKey(c.addressLine1) || c.comparablePropertyId;
+    return {
+      comparablePropertyId: c.comparablePropertyId,
+      addressKey: groupKey,
+      // Same street address from multiple sources must share one building group.
+      buildingKey: groupKey,
+      unitTypeKey: report.unit_type_id,
+      source: c.sourceType,
+      rentMin: c.rentMin,
+      rentMax: c.rentMax,
+      sqftMin: c.sqftMin,
+      sqftMax: c.sqftMax,
+      psf: c.psf,
+      daysOnMarket: c.daysOnMarket,
+      distanceMiles: c.distanceMiles,
+      matchTier: c.matchTier,
+      hasAvailableData: c.exclusionReason !== "No unit-type data available",
+      eligibleForStats: c.includedInStats,
+    };
+  });
 
   const statsBase = computeApprovedCompStats(statRows);
   const marketStats = await loadAcceptedMarketStats(
@@ -541,6 +610,35 @@ export async function assembleReportPayload(
     );
   }
 
+  const suspiciousSqftComps = assembledComps.filter((c) => {
+    const sqft =
+      c.sqftMin != null && c.sqftMax != null
+        ? (c.sqftMin + c.sqftMax) / 2
+        : c.sqftMin ?? c.sqftMax;
+    return sqft != null && !isValidSqft(sqft);
+  });
+  if (suspiciousSqftComps.length > 0) {
+    warnings.push(
+      `${suspiciousSqftComps.length} comparable(s) have unusual square footage (outside 200–5000). Asking rent is kept; those rows are excluded from average $/sq ft.`,
+    );
+  }
+
+  const distantComps = assembledComps.filter(
+    (c) => c.distanceMiles != null && c.distanceMiles > 10,
+  );
+  if (distantComps.length > 0) {
+    warnings.push(
+      `${distantComps.length} comparable(s) are more than 10 miles from the subject — confirm distance and match tier before relying on them for pricing.`,
+    );
+  }
+
+  const unsetTier = assembledComps.filter((c) => !c.matchTier);
+  if (unsetTier.length > 0) {
+    warnings.push(
+      `${unsetTier.length} approved comparable(s) have no match tier (Strongest / Moderate / Context). Assign tiers in comparable review.`,
+    );
+  }
+
   let status: CanonicalReportPayload["status"] = "ready";
   if (blockers.length > 0 && stats.eligibleGroupedCount === 0) {
     status = "blocked_conflicts";
@@ -553,6 +651,16 @@ export async function assembleReportPayload(
   }
 
   const narrativeDoc = parseNarrativeDocument(report.narrative_draft);
+  if (narrativeDoc?.sections) {
+    const placeholderSections = Object.entries(narrativeDoc.sections)
+      .filter(([, text]) => looksLikePlaceholderNarrative(text))
+      .map(([key]) => key);
+    if (placeholderSections.length > 0) {
+      warnings.push(
+        `Narrative still has unfinished placeholder wording (${placeholderSections.join(", ")}). Edit and re-approve before the owner PDF.`,
+      );
+    }
+  }
   const approvedIncluded = assembledComps.filter((c) => c.includedInStats);
   const approvedExcluded = assembledComps.filter((c) => !c.includedInStats);
 
@@ -588,10 +696,16 @@ export async function assembleReportPayload(
       city: property.city,
       state: property.state,
       postalCode: property.postal_code,
-      yearBuilt: property.year_built,
-      stories: property.stories,
-      unitCount: property.unit_count,
-      amenities: property.amenities ?? [],
+      // Prefer staff property setup; fill gaps from HelloData subject card when present.
+      yearBuilt: property.year_built ?? helloSubjectBuilding?.yearBuilt ?? null,
+      stories: property.stories ?? helloSubjectBuilding?.stories ?? null,
+      unitCount: property.unit_count ?? helloSubjectBuilding?.totalUnits ?? null,
+      amenities: property.amenities?.length
+        ? property.amenities
+        : [
+            ...(helloSubjectBuilding?.unit ?? []),
+            ...(helloSubjectBuilding?.community ?? []),
+          ],
       listingLinks: listingLinksFromJson(property.external_links),
       photoPaths: subjectPhotoPaths,
       photos: photoRecords,

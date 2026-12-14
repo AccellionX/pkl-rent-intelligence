@@ -328,7 +328,13 @@ export function renderReportPdfWithJsPdf(opts: {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(13);
   doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-  const subtitle = `${payload.property.name} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath`;
+  const displayName =
+    payload.property.marketingName?.trim() &&
+    payload.property.marketingName.trim().toLowerCase() !==
+      payload.property.name.trim().toLowerCase()
+      ? `${payload.property.marketingName.trim()} (${payload.property.name})`
+      : payload.property.name;
+  const subtitle = `${displayName} — ${payload.unitType.beds} Bedroom / ${payload.unitType.baths} Bath`;
   const subtitleLines = doc.splitTextToSize(subtitle, titleMaxW);
   doc.text(subtitleLines, MARGIN, y);
   y += subtitleLines.length * 14 + 2;
@@ -338,7 +344,7 @@ export function renderReportPdfWithJsPdf(opts: {
   doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
   const prepared = payload.report.preparedBy ?? PDF_BRAND.company;
   const meta = `${payload.property.addressLine1}, ${payload.property.city}, ${payload.property.state} ${payload.property.postalCode} · Prepared by ${prepared} · ${formatPreparedDate(payload.assembledAt) || `${payload.report.periodStart} – ${payload.report.periodEnd}`}`;
-  const metaLines = doc.splitTextToSize(meta, titleMaxW);
+  const metaLines = doc.splitTextToSize(normalizeNarrativeText(meta), titleMaxW);
   doc.text(metaLines, MARGIN, y);
   y += metaLines.length * 11 + 8;
 
@@ -347,6 +353,9 @@ export function renderReportPdfWithJsPdf(opts: {
   doc.setLineWidth(2.2);
   doc.line(MARGIN, y, pageWidth - MARGIN, y);
   y += 16;
+
+  // Subject stats strip — 855 gold: heading, then photos, then facts.
+  y = drawSectionTitle(doc, "Subject property", y);
 
   // Subject photos — only real embeds (1–3). Never paint empty placeholder grids.
   const subjectPaths = selectSubjectPhotoPaths(payload);
@@ -370,7 +379,19 @@ export function renderReportPdfWithJsPdf(opts: {
       }
       x += imgW + gap;
     }
-    if (anyDrawn) y += imgH + 10;
+    if (anyDrawn) {
+      y += imgH + 10;
+    } else {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
+      doc.text(
+        "Subject photographs are on file but could not be embedded into this PDF.",
+        MARGIN,
+        y,
+      );
+      y += 14;
+    }
   } else {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
@@ -384,9 +405,6 @@ export function renderReportPdfWithJsPdf(opts: {
     );
     y += 14;
   }
-
-  // Subject stats strip
-  y = drawSectionTitle(doc, "Subject property", y);
   const subjectAsking =
     payload.availableUnits.find((u) => u.askingRent != null)?.askingRent ?? null;
   const subjectSqft =
@@ -520,6 +538,10 @@ export function renderReportPdfWithJsPdf(opts: {
     theme: "plain",
   });
   y = (doc.lastAutoTable?.finalY ?? y) + 20;
+
+  // 855 gold: subject block fills page 1; recommendation starts a fresh page.
+  doc.addPage();
+  y = 56;
 
   // --- Recommendation (beige band) ---
   y = ensureSpace(doc, y, 100);
@@ -756,9 +778,10 @@ export function renderReportPdfWithJsPdf(opts: {
         .filter((u): u is string => Boolean(u))
         .slice(0, 3);
       if (compUrls.length > 0) {
+        // Fixed 3-up slot width so 1–3 photos stay consistently sized (855 gold).
         const gap = 6;
-        const imgW =
-          (Math.min(contentW, 420) - gap * (compUrls.length - 1)) / compUrls.length;
+        const slotCount = 3;
+        const imgW = (contentW - gap * (slotCount - 1)) / slotCount;
         const imgH = imgW / (3 / 2);
         y = ensureSpace(doc, y, imgH + 12);
         let x = MARGIN;
@@ -939,7 +962,7 @@ export function renderReportPdfWithJsPdf(opts: {
         ],
         ["Ad impressions", num(latest.zillow.weekly.adImpressions), "—"],
         ["Ad clicks", num(latest.zillow.weekly.adClicks), "—"],
-        ["Views → leads", convWeek, convToDate],
+        ["Views to leads", convWeek, convToDate],
       ],
       styles: {
         fontSize: 8,

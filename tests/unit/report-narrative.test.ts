@@ -275,7 +275,7 @@ describe("report narrative assembly helpers", () => {
     const draft = buildDeterministicNarrativeDraft(payload);
     expect(draft.weeklyPerformance).toMatch(/6575|10|unavailable|week/i);
     expect(draft.weeklyPerformance).toMatch(/listing-to-date|28/i);
-    expect(draft.pricingExplanation).toMatch(/\$2150–\$2250/);
+    expect(draft.pricingExplanation).toMatch(/\$2150[-–]\$2250/);
     expect(draft.suggestedActions).toMatch(/Follow up mid-week/);
   });
 

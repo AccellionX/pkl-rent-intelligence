@@ -267,6 +267,45 @@ export function evaluatePayloadReadiness(
     });
   }
 
+  const placeholderWarning = payload.quality.warnings.find((w) =>
+    /placeholder wording/i.test(w),
+  );
+  if (placeholderWarning) {
+    readiness.warnings.push({
+      key: "placeholder_narrative",
+      class: "warning",
+      message: placeholderWarning,
+      stepId: "preview",
+      acknowledgeable: true,
+    });
+  }
+
+  const distantWarning = payload.quality.warnings.find((w) =>
+    /more than 10 miles/i.test(w),
+  );
+  if (distantWarning) {
+    readiness.warnings.push({
+      key: "distant_comps",
+      class: "warning",
+      message: distantWarning,
+      stepId: "comparables",
+      acknowledgeable: true,
+    });
+  }
+
+  const suspiciousSqftWarning = payload.quality.warnings.find((w) =>
+    /unusual square footage/i.test(w),
+  );
+  if (suspiciousSqftWarning) {
+    readiness.warnings.push({
+      key: "suspicious_sqft",
+      class: "warning",
+      message: suspiciousSqftWarning,
+      stepId: "comparables",
+      acknowledgeable: true,
+    });
+  }
+
   readiness.blockingKeys = [
     ...readiness.required.map((r) => r.key),
     ...readiness.warnings

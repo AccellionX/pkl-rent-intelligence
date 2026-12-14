@@ -2,7 +2,7 @@
  * Bump when the printable layout changes so approved snapshots are re-locked
  * and final PDFs are not silently replayed from an older renderer.
  */
-export const PDF_LAYOUT_VERSION = "855-gold-v7";
+export const PDF_LAYOUT_VERSION = "855-gold-v8";
 
 /**
  * Exact tokens from the 855 Providence gold HTML/PDF
@@ -33,10 +33,17 @@ export const PDF_BRAND = {
   marginPt: 42,
 };
 
+/**
+ * Documentation of the 855 gold hierarchy (renderers implement this imperatively):
+ * 1) Cover + subject photos + property facts + amenities + available units
+ * 2) Recommendation + narrative + chart + KPIs
+ * 3) Comparables table + methodology
+ * 4+) Comp cards by tier, then excluded / weekly / tours / sources
+ */
 export const PDF_SECTION_ORDER = [
-  "cover_subject",
-  "recommendation_narrative",
-  "comps_table",
+  "cover_subject_photos_units",
+  "recommendation_narrative_chart",
+  "comps_table_methodology",
   "comp_cards_strongest",
   "comp_cards_moderate",
   "comp_cards_context",
