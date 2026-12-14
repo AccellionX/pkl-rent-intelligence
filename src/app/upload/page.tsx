@@ -580,9 +580,10 @@ function UploadContent() {
       return;
     }
 
-    // Single file with an explicit slot selected → use that slot (manual override).
-    if (files.length === 1 && activeSlotId) {
-      await handleLiveFile(files[0]!, { slotId: activeSlotId });
+    // Only skip classification when staff explicitly clicked a checklist row.
+    // Default/first-missing slot must not swallow HelloData PDFs into Rentometer.
+    if (files.length === 1 && selectedSlotId) {
+      await handleLiveFile(files[0]!, { slotId: selectedSlotId });
       return;
     }
 

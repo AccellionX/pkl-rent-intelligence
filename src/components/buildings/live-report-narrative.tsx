@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { hrefForReportStep } from "@/lib/reports/guided-workflow";
+import { normalizeNarrativeText } from "@/lib/reports/narrative-document";
 import { idempotentHeaders, newIdempotencyKey } from "@/lib/ui/idempotency-key";
 import { labelAssemblyStatus, labelNarrativeStatus } from "@/lib/ui/status-labels";
 import { apiErrorMessage, toUserFacingError } from "@/lib/ui/user-facing-error";
@@ -79,7 +80,18 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
 
   const applyAssemble = useCallback((next: CanonicalReportPayload) => {
     setPayload(next);
-    setSections(next.narrative.document?.sections ?? null);
+    const raw = next.narrative.document?.sections ?? null;
+    setSections(
+      raw
+        ? {
+            pricingExplanation: normalizeNarrativeText(raw.pricingExplanation),
+            compComparison: normalizeNarrativeText(raw.compComparison),
+            marketContext: normalizeNarrativeText(raw.marketContext),
+            weeklyPerformance: normalizeNarrativeText(raw.weeklyPerformance),
+            suggestedActions: normalizeNarrativeText(raw.suggestedActions),
+          }
+        : null,
+    );
     setRentLow(next.pricing.recommendedRentLow);
     setRentHigh(next.pricing.recommendedRentHigh);
   }, []);

@@ -166,16 +166,20 @@ function drawRentRangeChart(
   const chart = payload.pricing.chart;
   const comps = chart.compMonthlyRents.filter((n) => Number.isFinite(n));
   if (comps.length === 0) {
-    const y = ensureSpace(doc, startY, 40);
+    const y = ensureSpace(doc, startY, 48);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+    doc.text("Rent range chart", MARGIN, y);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
     const msg = doc.splitTextToSize(
-      "Comparable rent comparison will appear here after you review and approve comparable properties.",
+      "No chart yet — approve at least one comparable with a rent in Confirm comparable data, then regenerate the PDF.",
       contentW,
     );
-    doc.text(msg, MARGIN, y);
-    return y + msg.length * 12 + 8;
+    doc.text(msg, MARGIN, y + 14);
+    return y + 14 + msg.length * 12 + 8;
   }
 
   const y = ensureSpace(doc, startY, 110);
@@ -367,6 +371,18 @@ export function renderReportPdfWithJsPdf(opts: {
       x += imgW + gap;
     }
     if (anyDrawn) y += imgH + 10;
+  } else {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
+    doc.text(
+      subjectPaths.length > 0
+        ? "Subject photographs are on file but could not be loaded into this PDF."
+        : "No subject photographs selected yet — choose them in Choose subject photos, then regenerate.",
+      MARGIN,
+      y,
+    );
+    y += 14;
   }
 
   // Subject stats strip

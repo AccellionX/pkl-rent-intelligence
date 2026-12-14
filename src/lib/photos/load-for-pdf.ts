@@ -77,13 +77,32 @@ export async function loadReportPhotosForPdf(
       failed.push({ storagePath: photo.storagePath, reason });
       continue;
     }
-    const buf = Buffer.from(await data.arrayBuffer());
+    let buf = Buffer.from(await data.arrayBuffer());
     if (buf.byteLength < 24) {
       failed.push({ storagePath: photo.storagePath, reason: "File too small to be an image" });
       continue;
     }
-    const sniffed = sniffImage(buf);
-    const mime = data.type?.startsWith("image/") ? data.type : sniffed.mime;
+    let sniffed = sniffImage(buf);
+    // jsPDF cannot embed WebP — convert to PNG so subject/comp photos appear.
+    if (sniffed.mime === "image/webp" || data.type === "image/webp") {
+      try {
+        const sharp = (await import("sharp")).default;
+        buf = Buffer.from(await sharp(buf).png().toBuffer());
+        sniffed = sniffImage(buf);
+      } catch (err) {
+        const reason =
+          err instanceof Error ? err.message : "Could not convert WebP photo";
+        console.error("[report-photos] webp convert failed", { reason });
+        failed.push({ storagePath: photo.storagePath, reason });
+        continue;
+      }
+    }
+    const mime =
+      sniffed.mime === "application/octet-stream" && data.type?.startsWith("image/")
+        ? data.type
+        : sniffed.mime === "application/octet-stream"
+          ? "image/jpeg"
+          : sniffed.mime;
     urls[photo.storagePath] = `data:${mime};base64,${buf.toString("base64")}`;
   }
   return { urls, failed };

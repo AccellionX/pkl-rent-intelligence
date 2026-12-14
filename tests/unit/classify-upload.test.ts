@@ -25,4 +25,11 @@ describe("classifyUploadByFilename", () => {
   it("detects CT MLS from connectMLS-style names", () => {
     expect(classifyUploadByFilename("CT connectMLS CMA.pdf")?.sourceType).toBe("mls_ct_pdf");
   });
+
+  it("treats dated address-only PDFs as HelloData candidates (not Rentometer)", () => {
+    const hit = classifyUploadByFilename("855 Providence St.-12-13-2026.pdf");
+    expect(hit?.slotId).toBe("hellodata");
+    expect(hit?.sourceType).toBe("hellodata_pdf");
+    expect(hit?.confidence).toBe("medium");
+  });
 });

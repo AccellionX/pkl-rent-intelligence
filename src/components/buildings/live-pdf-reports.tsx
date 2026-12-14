@@ -241,6 +241,51 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [propertyId]);
 
+  // Re-fetch unit types when opening the start-report form (staff often just
+  // saved a unit type on the property page and come straight here). Also
+  // refresh on tab focus — soft navigation can leave this page mounted with
+  // a stale empty list after property setup.
+  useEffect(() => {
+    if (!showStartReport && reports.length > 0) return;
+    let cancelled = false;
+
+    function refreshUnitTypes() {
+      fetch(`/api/properties/${propertyId}/unit-types`)
+        .then((r) => r.json().then((json) => ({ ok: r.ok, json })))
+        .then((res) => {
+          if (cancelled || !res.ok) return;
+          const uts = (res.json.data?.unitTypes ?? []) as UnitTypeOption[];
+          setUnitTypes(uts);
+          setCreateForm((f) => ({
+            ...f,
+            unitTypeId: f.unitTypeId || uts[0]?.id || "",
+            title:
+              f.title ||
+              `${propertyName} — ${uts[0]?.label ?? "Unit"} weekly`,
+          }));
+        })
+        .catch(() => {
+          /* keep existing unitTypes; create button stays gated */
+        });
+    }
+
+    refreshUnitTypes();
+
+    function onFocus() {
+      refreshUnitTypes();
+    }
+    function onVisibility() {
+      if (document.visibilityState === "visible") refreshUnitTypes();
+    }
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [propertyId, showStartReport, reports.length, propertyName]);
+
   async function createReport() {
     await run(async () => {
       setMessage(null);
@@ -745,12 +790,45 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
             )}
           </select>
           {unitTypes.length === 0 ? (
-            <p className="text-xs text-amber-800">
-              Add a unit type on the property page before starting a report.{" "}
-              <a className="underline" href={`/buildings/${propertyId}`}>
-                Open property setup
-              </a>
-            </p>
+            <div className="space-y-1 text-xs text-amber-900">
+              <p>
+                Add a unit type on the property page before starting a report.{" "}
+                <a className="font-medium underline" href={`/buildings/${propertyId}`}>
+                  Open property setup
+                </a>
+              </p>
+              <button
+                type="button"
+                className="font-medium text-navy underline underline-offset-2"
+                onClick={() => {
+                  void fetch(`/api/properties/${propertyId}/unit-types`)
+                    .then((r) => r.json().then((json) => ({ ok: r.ok, json })))
+                    .then((res) => {
+                      if (!res.ok) {
+                        toast.error("Could not refresh unit types");
+                        return;
+                      }
+                      const uts = (res.json.data?.unitTypes ?? []) as UnitTypeOption[];
+                      setUnitTypes(uts);
+                      if (uts[0]?.id) {
+                        setCreateForm((f) => ({
+                          ...f,
+                          unitTypeId: uts[0]!.id,
+                          title:
+                            f.title.includes("Unit weekly") || !f.title.trim()
+                              ? `${propertyName} — ${uts[0]!.label} weekly`
+                              : f.title,
+                        }));
+                        toast.success(`Found ${uts.length} unit type${uts.length === 1 ? "" : "s"}`);
+                      } else {
+                        toast.message("No unit types saved yet — add one on property setup");
+                      }
+                    });
+                }}
+              >
+                I already saved a unit type — refresh list
+              </button>
+            </div>
           ) : null}
         </div>
         <div className="space-y-1">

@@ -38,17 +38,33 @@ function splitParagraphs(text: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Collapse OCR / CID-font "s p a c e d" letter runs into normal words.
+ * Example: "Z i l l o w" → "Zillow", "2 0 2 6" → "2026".
+ */
+export function collapseSpacedOutLetters(text: string): string {
+  return text.replace(/\b(?:[\p{L}\p{N}]\s+){2,}[\p{L}\p{N}]\b/gu, (m) =>
+    m.replace(/\s+/g, ""),
+  );
+}
+
 /** Normalize characters that render poorly in Helvetica/jsPDF. */
 export function normalizeNarrativeText(text: string): string {
-  return text
-    .replace(/\u2019/g, "'")
-    .replace(/\u2018/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/\u2013|\u2014/g, "–")
-    .replace(/\u00A0/g, " ")
-    .replace(/\t/g, " ")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "");
+  return collapseSpacedOutLetters(
+    text
+      .replace(/\u2019/g, "'")
+      .replace(/\u2018/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/\u2013|\u2014/g, "-")
+      // Arrows often corrupt to "!'" in Helvetica / copy-paste; use ASCII.
+      .replace(/\u2192|\u2794|\u00BB/g, " to ")
+      .replace(/\s*!'+\s*/g, " to ")
+      .replace(/\u00A0/g, " ")
+      .replace(/\t/g, " ")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/^#{1,6}\s+/gm, "")
+      .replace(/[ \t]{2,}/g, " "),
+  );
 }
 
 export function narrativeSectionBlocks(

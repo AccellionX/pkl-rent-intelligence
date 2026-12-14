@@ -61,6 +61,24 @@ export function classifyUploadByFilename(filename: string): ClassifiedUpload | n
     };
   }
 
+  // Client HelloData exports are often named like the subject only:
+  // "855 Providence St.-12-13-2026.pdf" — not "HelloData".
+  if (
+    ext === "pdf" &&
+    !/rentometer|mls|cma|connectmls/i.test(name) &&
+    /\d{1,2}[-_/]\d{1,2}[-_/]\d{2,4}/.test(name) &&
+    /(st\.?|street|ave|avenue|rd|road|blvd|parkway|pkwy|dr|drive|ln|lane)\b/i.test(
+      name,
+    )
+  ) {
+    return {
+      slotId: "hellodata",
+      sourceType: "hellodata_pdf",
+      confidence: "medium",
+      reason: "filename_address_dated_pdf_hellodata",
+    };
+  }
+
   if (/zillow|listing[_\s-]?performance|rental[_\s-]?manager/i.test(name)) {
     return {
       slotId: "zillow",
@@ -172,7 +190,11 @@ async function classifyPdf(bytes: Uint8Array): Promise<ClassifiedUpload | null> 
     const { text } = await extractText(pdf, { mergePages: true });
     const joined = Array.isArray(text) ? text.join("\n") : String(text);
 
-    if (/HelloData/i.test(joined)) {
+    if (
+      /HelloData/i.test(joined) ||
+      (/Executive Summary/i.test(joined) && /Rent Comps/i.test(joined)) ||
+      (/Created by:/i.test(joined) && /Comp Avg/i.test(joined))
+    ) {
       return {
         slotId: "hellodata",
         sourceType: "hellodata_pdf",
@@ -222,7 +244,9 @@ export async function classifyUploadFile(file: {
   arrayBuffer: () => Promise<ArrayBuffer>;
 }): Promise<ClassifiedUpload | null> {
   const byName = classifyUploadByFilename(file.name);
-  if (byName && byName.confidence !== "low") return byName;
+  // High-confidence filenames win. Medium (e.g. dated address PDFs) still
+  // gets a content sniff so HelloData vs Rentometer can be corrected.
+  if (byName && byName.confidence === "high") return byName;
 
   const ext = extensionOf(file.name);
   const bytes = new Uint8Array(await file.arrayBuffer());

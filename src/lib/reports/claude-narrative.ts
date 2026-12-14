@@ -4,6 +4,7 @@ import {
   type ClaudeNarrativeResponse,
 } from "./narrative-schema";
 import { buildClaudePromptPayload } from "./sanitize-for-claude";
+import { normalizeNarrativeText } from "./narrative-document";
 import { collectAllowedFigures, findDisallowedMoneyFigures } from "./validate-ai-figures";
 import type { CanonicalReportPayload, NarrativeSections } from "./types";
 
@@ -142,11 +143,11 @@ export async function generateClaudeNarrative(
     }
 
     const sections: NarrativeSections = {
-      pricingExplanation: parsed.pricingExplanation.trim(),
-      compComparison: parsed.compComparison.trim(),
-      marketContext: parsed.marketContext.trim(),
-      weeklyPerformance: parsed.weeklyPerformance.trim(),
-      suggestedActions: parsed.suggestedActions.trim(),
+      pricingExplanation: normalizeNarrativeText(parsed.pricingExplanation.trim()),
+      compComparison: normalizeNarrativeText(parsed.compComparison.trim()),
+      marketContext: normalizeNarrativeText(parsed.marketContext.trim()),
+      weeklyPerformance: normalizeNarrativeText(parsed.weeklyPerformance.trim()),
+      suggestedActions: normalizeNarrativeText(parsed.suggestedActions.trim()),
     };
 
     const moneyViolations = findDisallowedMoneyFigures(
@@ -190,7 +191,7 @@ export function buildDeterministicNarrativeDraft(
   const rangeHigh = payload.pricing.stats.rangeHigh;
   const latest = payload.weekly.latestWeek;
 
-  return {
+  const draft: NarrativeSections = {
     pricingExplanation:
       low != null && high != null
         ? `PKL recommends $${low}–$${high} for the ${payload.unitType.label} based on reviewed comps and current subject positioning.`
@@ -242,10 +243,17 @@ export function buildDeterministicNarrativeDraft(
       return parts.join(". ").replace(/\.\s*\./g, ".") + (parts.length > 1 ? "." : "");
     })(),
     weeklyPerformance: latest
-      ? `For week ${latest.weekStart}→${latest.weekEnd} (property-wide): Zillow weekly leads ${latest.zillow.weekly.totalLeads ?? "unavailable"}; listing-to-date leads ${latest.zillow.listingToDate.totalLeads ?? "unavailable"}; Apartments.com phones ${latest.apartments.phoneCalls ?? "unavailable"}, emails ${latest.apartments.emails ?? "unavailable"}.`
+      ? `For week ${latest.weekStart} to ${latest.weekEnd} (property-wide): Zillow weekly leads ${latest.zillow.weekly.totalLeads ?? "unavailable"}; listing-to-date leads ${latest.zillow.listingToDate.totalLeads ?? "unavailable"}; Apartments.com phones ${latest.apartments.phoneCalls ?? "unavailable"}, emails ${latest.apartments.emails ?? "unavailable"}.`
       : `Weekly platform metrics have not been uploaded for this property.`,
     suggestedActions:
       latest?.agent.actionsPlannedNextWeek?.trim() ||
       `Confirm the PKL recommended range, resolve any remaining conflicts, and refresh weekly exports before finalizing.`,
+  };
+  return {
+    pricingExplanation: normalizeNarrativeText(draft.pricingExplanation),
+    compComparison: normalizeNarrativeText(draft.compComparison),
+    marketContext: normalizeNarrativeText(draft.marketContext),
+    weeklyPerformance: normalizeNarrativeText(draft.weeklyPerformance),
+    suggestedActions: normalizeNarrativeText(draft.suggestedActions),
   };
 }

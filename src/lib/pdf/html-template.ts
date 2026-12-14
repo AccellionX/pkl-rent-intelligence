@@ -389,7 +389,10 @@ export function buildReportHtml(opts: {
 
   const chart = payload.pricing.chart;
   const comps = chart.compMonthlyRents.filter((n) => Number.isFinite(n));
-  let scaleHtml = "";
+  let scaleHtml =
+    comps.length === 0
+      ? `<p class="note">No rent range chart yet — approve at least one comparable with a rent in Confirm comparable data, then regenerate the PDF.</p>`
+      : "";
   if (comps.length > 0) {
     const values = [
       ...comps,
@@ -599,7 +602,13 @@ ${draftBanner}
   </header>
 
   <h2>Subject property</h2>
-  ${subjectPhotosHtml ? `<div class="${subjectStripClass}">${subjectPhotosHtml}</div>` : ""}
+  ${
+    subjectPhotosHtml
+      ? `<div class="${subjectStripClass}">${subjectPhotosHtml}</div>`
+      : subjectPaths.length > 0
+        ? `<p class="note">Subject photographs are on file but could not be loaded into this PDF.</p>`
+        : `<p class="note">No subject photographs selected yet — choose them in Choose subject photos, then regenerate.</p>`
+  }
   <dl class="stats">
     <div><dt>Built</dt><dd>${num(payload.property.yearBuilt)}</dd></div>
     <div><dt>Units / stories</dt><dd>${num(payload.property.unitCount)} / ${num(payload.property.stories)}</dd></div>
