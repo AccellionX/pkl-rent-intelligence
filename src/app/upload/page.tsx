@@ -58,6 +58,7 @@ import {
   defaultMlsDialectForState,
   getDocumentSlot,
   mlsDialectOptionsForState,
+  mlsSlotLabelForState,
   resolveSourceTypeForSlot,
   summarizeSlotUploads,
   type DocumentSlotId,
@@ -287,6 +288,8 @@ function UploadContent() {
   const activeMlsDialect = mlsDialectOptions.some((opt) => opt.value === mlsDialect)
     ? mlsDialect
     : defaultMlsDialect;
+  const mlsSlotLabel = mlsSlotLabelForState(selectedPropertyState);
+  const showMlsDialectPicker = mlsDialectOptions.length > 1;
   const activeReportMeta = useMemo(
     () => liveReports.find((r) => r.id === reportRunId) ?? null,
     [liveReports, reportRunId],
@@ -1204,19 +1207,21 @@ function UploadContent() {
                             </span>
                             <span className="min-w-0">
                               <span className="block text-sm font-medium text-navy">
-                                {slot.label}
+                                {slot.id === "mls" ? mlsSlotLabel : slot.label}
                               </span>
                               <span className="mt-0.5 block text-xs text-ink-muted">
                                 {uploaded && status?.document
                                   ? status.document.originalFilename
                                   : failed && status?.document
                                     ? `Upload failed · ${status.document.originalFilename}`
-                                    : slot.description}
+                                    : slot.id === "mls"
+                                      ? `${mlsSlotLabel} PDF export — one MLS for this property’s state`
+                                      : slot.description}
                               </span>
                             </span>
                           </button>
                           <div className="flex flex-wrap items-center gap-2">
-                            {slot.id === "mls" ? (
+                            {slot.id === "mls" && showMlsDialectPicker ? (
                               <select
                                 className="h-8 rounded-md border border-border bg-white px-2 text-xs"
                                 value={activeMlsDialect}

@@ -73,6 +73,7 @@ function formatInstructions(kind: "hellodata" | "mls" | "rentometer" | "generic"
       "Year Built <yyyy>",
       "# Units <n>",
       "Stories <n>",
+      "Property Website: <host or URL when shown>",
       "Then unit-type lines exactly like:",
       "Studio",
       "1 BR $2119 822 $2.58",
@@ -88,9 +89,9 @@ function formatInstructions(kind: "hellodata" | "mls" | "rentometer" | "generic"
       "Effective Rent / PSF $<rent> / $<psf>",
       "Repeat for Studio / 2 BRs / 3 BRs when present.",
       "If a Report Map section exists, keep building name, full address, Year Built, Number of Units, Distance, Similarity.",
-      "If amenity icons or labels appear on a card (pool, gym/fitness, washer/dryer, laundry, parking, pets, elevator, clubhouse), emit one line:",
+      "IMPORTANT: For every building card, if amenity icons OR text labels are visible (pool, gym/fitness, washer/dryer, laundry, parking, pets, elevator, clubhouse, balcony, package room), emit exactly one line after the Stories line:",
       "Amenities: Pool; Fitness center; In-unit washer/dryer",
-      "Only list amenities visibly shown. Do not invent amenities from the property name.",
+      "Only list amenities visibly shown on that card. Never invent amenities from the property name. If none are visible, omit the Amenities line.",
       "Do not invent values. Leave blank rows blank.",
     ].join("\n");
   }

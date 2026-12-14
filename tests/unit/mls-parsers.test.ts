@@ -5,6 +5,7 @@ import {
   parseCtDetailListing,
   parseCtMlsPdfBuffer,
 } from "@/lib/extraction/mls-ct-pdf";
+import { parseMlsPdfBuffer } from "@/lib/extraction/mls-detect";
 import {
   parseRiGalleryHeader,
   parseRiMlsPdfBuffer,
@@ -19,10 +20,18 @@ import {
 import { matchComparableProperty } from "@/lib/extraction/matching";
 import { detectRentConflict } from "@/lib/extraction/conflicts";
 
-import { CLIENT_REL, resolveClientPath } from "../helpers/client-source-paths";
+import {
+  CLIENT_REL,
+  resolveClientPath,
+  repoReferenceFile,
+} from "../helpers/client-source-paths";
 
 const REAL_RI =
   resolveClientPath("PKL_MLS_RI_PDF", ...CLIENT_REL.mlsRiVeteransPdf) ?? "";
+const REAL_RI_DEC =
+  process.env.PKL_MLS_RI_DEC_PDF?.trim() ||
+  repoReferenceFile(...CLIENT_REL.mlsRiVeteransDec2026Pdf) ||
+  "";
 const REAL_CT = process.env.PKL_MLS_CT_PDF?.trim() ?? "";
 
 describe("RI MLS summary line parser", () => {
@@ -191,8 +200,9 @@ describe("Synthetic >$25 MLS conflict", () => {
 
 describe("Real MLS PDF regression (local files only)", () => {
   it("parses RI Veterans CMA without summary/detail duplicates", async () => {
-    if (!existsSync(REAL_RI)) {
-      console.warn("SKIP: RI MLS PDF not found at", REAL_RI);
+    // Nov text-layer CMA only — Dec image-encoded exports use the OCR test below.
+    if (!existsSync(REAL_RI) || /Dec03|12-03-2026|Bold Point/i.test(REAL_RI)) {
+      console.warn("SKIP: RI MLS Nov CMA PDF not found at", REAL_RI);
       return;
     }
     const bytes = new Uint8Array(readFileSync(REAL_RI));
@@ -207,6 +217,32 @@ describe("Real MLS PDF regression (local files only)", () => {
     const hasProvidence = parsed.listings.some((l) => l.mlsNumber === "1414833");
     if (parsed.listings.length === 5) expect(hasProvidence).toBe(true);
   });
+
+  it(
+    "parses Dec 2026 RI Veterans CMA via OCR when present",
+    async () => {
+      if (!existsSync(REAL_RI_DEC)) {
+        console.warn("SKIP: Dec RI MLS PDF not found at", REAL_RI_DEC);
+        return;
+      }
+      if (!process.env.ANTHROPIC_API_KEY?.trim()) {
+        console.warn("SKIP: ANTHROPIC_API_KEY required for image-encoded MLS OCR");
+        return;
+      }
+      const bytes = new Uint8Array(readFileSync(REAL_RI_DEC));
+      const parsed = await parseMlsPdfBuffer({
+        filename: "Report6914Dec03-30 vet 1 bed RI MLS.pdf",
+        bytes,
+        dialectHint: "mls_ri_pdf",
+      });
+      expect(parsed.warnings.some((w) => w.code === "ai_text_recovery")).toBe(true);
+      expect(parsed.listings.length).toBeGreaterThanOrEqual(4);
+      const mlsIds = parsed.listings.map((l) => l.mlsNumber);
+      expect(new Set(mlsIds).size).toBe(mlsIds.length);
+      expect(parsed.listings.every((l) => (l.listRent ?? 0) > 0)).toBe(true);
+    },
+    180_000,
+  );
 
   it("parses CT Report (1).pdf with three active listings matching reference notes", async () => {
     if (!existsSync(REAL_CT)) {

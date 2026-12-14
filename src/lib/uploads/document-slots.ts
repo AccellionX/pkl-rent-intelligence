@@ -87,6 +87,8 @@ export function mlsDialectOptionsForState(
   const matched = MLS_DIALECT_OPTIONS.filter((opt) =>
     opt.states.includes(normalized),
   );
+  // Known Phase 1 states: only that state's MLS. Unknown states keep both so
+  // staff can still pick — never invent a third MLS format.
   return matched.length > 0 ? matched : MLS_DIALECT_OPTIONS;
 }
 
@@ -94,6 +96,15 @@ export function defaultMlsDialectForState(
   state: string | null | undefined,
 ): "mls_ri_pdf" | "mls_ct_pdf" {
   return mlsDialectOptionsForState(state)[0]?.value ?? "mls_ri_pdf";
+}
+
+/** Staff-facing MLS slot label — one MLS name per property state. */
+export function mlsSlotLabelForState(
+  state: string | null | undefined,
+): string {
+  const opts = mlsDialectOptionsForState(state);
+  if (opts.length === 1) return opts[0]!.label;
+  return "MLS";
 }
 
 export function getDocumentSlot(id: DocumentSlotId): DocumentSlotDef {

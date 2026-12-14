@@ -5,7 +5,10 @@ const COMMUNITY_PATTERNS: Array<{ re: RegExp; label: string }> = [
   { re: /\bswimming\s*pool\b|\bheated\s*pool\b|\bpool\b/i, label: "Pool" },
   { re: /\bclubhouse\b/i, label: "Clubhouse" },
   { re: /\belevator\b/i, label: "Elevator" },
-  { re: /\bpet[s]?\s*(friendly|allowed)\b|\bdogs?\s*allowed\b|\bcats?\s*allowed\b/i, label: "Pets allowed" },
+  {
+    re: /\bpet[s]?(?:[-\s]*)?(friendly|allowed)\b|\bdogs?\s*allowed\b|\bcats?\s*allowed\b/i,
+    label: "Pets allowed",
+  },
   { re: /\bparking\b|\bgarage\b|\bcovered\s*parking\b/i, label: "Parking" },
   { re: /\bbusiness\s*center\b/i, label: "Business center" },
   { re: /\bplayground\b/i, label: "Playground" },

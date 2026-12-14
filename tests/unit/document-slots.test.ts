@@ -3,6 +3,7 @@ import {
   DOCUMENT_SLOTS,
   defaultMlsDialectForState,
   mlsDialectOptionsForState,
+  mlsSlotLabelForState,
   resolveSourceTypeForSlot,
   slotIdForSourceType,
   summarizeSlotUploads,
@@ -48,6 +49,9 @@ describe("document slots", () => {
     expect(defaultMlsDialectForState("RI")).toBe("mls_ri_pdf");
     expect(defaultMlsDialectForState("CT")).toBe("mls_ct_pdf");
     expect(mlsDialectOptionsForState("MA").length).toBeGreaterThan(1);
+    expect(mlsSlotLabelForState("RI")).toBe("RI State-Wide MLS");
+    expect(mlsSlotLabelForState("CT")).toBe("CT connectMLS");
+    expect(mlsSlotLabelForState(null)).toBe("MLS");
   });
 
   it("marks slots uploaded from the latest matching document", () => {

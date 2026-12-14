@@ -8,6 +8,7 @@
  * Or set per-file overrides (PKL_MLS_RI_PDF, PKL_RENTOMETER_855_CSV, …).
  */
 import path from "node:path";
+import { existsSync } from "node:fs";
 
 export function clientSourceRoot(): string | null {
   const root = process.env.PKL_CLIENT_SOURCE_DIR?.trim();
@@ -18,6 +19,12 @@ export function clientFile(...parts: string[]): string | null {
   const root = clientSourceRoot();
   if (!root) return null;
   return path.join(root, ...parts);
+}
+
+/** Repo-local reference copies (gitignored). Prefer env / PKL_CLIENT_SOURCE_DIR first. */
+export function repoReferenceFile(...parts: string[]): string | null {
+  const candidate = path.join(process.cwd(), "references", ...parts);
+  return existsSync(candidate) ? candidate : null;
 }
 
 export const CLIENT_REL = {
@@ -40,9 +47,20 @@ export const CLIENT_REL = {
     "30 Veterans 1BR report - source files",
     "06 HelloData report 11-08-2026.pdf",
   ],
+  /** Dec 2026 Bold Point / Veterans HelloData (image-encoded; needs Claude OCR). */
+  hellodataVeteransDec2026Pdf: [
+    "30-veterans",
+    "sources",
+    "The Residences at Bold Point-12-03-2026 Hello Data.pdf",
+  ],
   mlsRiVeteransPdf: [
     "30 Veterans 1BR report - source files",
     "05 RI MLS CMA report 11-01-2026.pdf",
+  ],
+  mlsRiVeteransDec2026Pdf: [
+    "30-veterans",
+    "sources",
+    "Report6914Dec03-30 vet 1 bed RI MLS.pdf",
   ],
   zillow855Xlsx: [
     "855 Providence St - 2BR Report Package",
@@ -70,5 +88,14 @@ export function resolveClientPath(
 ): string | null {
   const fromEnv = process.env[envKey]?.trim();
   if (fromEnv) return fromEnv;
-  return clientFile(...relativeParts);
+  const fromClientDir = clientFile(...relativeParts);
+  if (fromClientDir && existsSync(fromClientDir)) return fromClientDir;
+  // Fall back to repo references/ copies when the Downloads pack is absent.
+  if (
+    relativeParts[0] === "30-veterans" ||
+    relativeParts[0]?.startsWith("30 Veterans")
+  ) {
+    return repoReferenceFile(...relativeParts);
+  }
+  return fromClientDir;
 }

@@ -356,10 +356,40 @@ function parseRentCompBuildings(
         (l) => /,\s*[A-Z]{2}\s+\d{5}/.test(l) && !isLikelyManagementLine(l),
       ) ?? null;
 
-    const stats = part.match(/\b((?:19|20)\d{2})\s+(\d+)\s+(\d+)\b/);
-    const yearBuilt = stats ? Number(stats[1]) : null;
-    const totalUnits = stats ? Number(stats[2]) : null;
-    const stories = stats ? Number(stats[3]) : null;
+    // Text exports jam year/units/stories: "2021 34 3". OCR recovery uses labels.
+    const jammed = part.match(/\b((?:19|20)\d{2})\s+(\d+)\s+(\d+)\b/);
+    const yearLabeled = part.match(/Year\s*Built\s*[:=]?\s*((?:19|20)\d{2})\b/i);
+    const unitsLabeled = part.match(/(?:#\s*)?Units\s*[:=]?\s*(\d+)\b/i);
+    const storiesLabeled = part.match(/Stories\s*[:=]?\s*(\d+)\b/i);
+    const yearBuilt = yearLabeled
+      ? Number(yearLabeled[1])
+      : jammed
+        ? Number(jammed[1])
+        : null;
+    const totalUnits = unitsLabeled
+      ? Number(unitsLabeled[1])
+      : jammed
+        ? Number(jammed[2])
+        : null;
+    const stories = storiesLabeled
+      ? Number(storiesLabeled[1])
+      : jammed
+        ? Number(jammed[3])
+        : null;
+    const similarityLabeled = part.match(/Similarity\s*[:=]?\s*(\d+(?:\.\d+)?)\s*%/i);
+    const managementLabeled =
+      partLines.find((l) =>
+        /^(?:Management(?:\s+Company)?|Managed by)\s*[:=]/i.test(l),
+      ) ??
+      partLines.find(
+        (l, idx) =>
+          idx > 1 &&
+          isLikelyManagementLine(l) &&
+          !/Year Built|#\s*Units|Stories|Similarity|Leased|Exposure|Website|http/i.test(
+            l,
+          ),
+      ) ??
+      null;
 
     const mapMeta =
       mapByName.get(name.toLowerCase()) ??
@@ -399,11 +429,21 @@ function parseRentCompBuildings(
           : isSubject
             ? 0
             : (mapMeta?.distanceMiles ?? null),
-      similarityPercent: mapMeta?.similarityPercent ?? null,
+      similarityPercent:
+        similarityLabeled != null
+          ? Number(similarityLabeled[1])
+          : (mapMeta?.similarityPercent ?? null),
       yearBuilt: yearBuilt ?? mapMeta?.yearBuilt ?? null,
       totalUnits: totalUnits ?? mapMeta?.totalUnits ?? null,
       stories,
-      managementCompany: null,
+      managementCompany: managementLabeled
+        ? scrub(
+            managementLabeled.replace(
+              /^(?:Management(?:\s+Company)?|Managed by)\s*[:=]?\s*/i,
+              "",
+            ),
+          )
+        : null,
       communityAmenities: amenityScan.communityAmenities,
       unitAmenities: amenityScan.unitAmenities,
       websiteUrl: extractWebsiteFromBlock(part),
