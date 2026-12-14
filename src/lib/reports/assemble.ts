@@ -2,7 +2,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/domain/database.types";
 import {
   computeApprovedCompStats,
+  DEFAULT_RENT_DELTA_THRESHOLD_USD,
+  flagRentDelta,
+  isValidSqft,
   monthlyComparableRent,
+  rentPerSquareFoot,
 } from "@/lib/calculations";
 import {
   apartmentsLeadSummary,
@@ -15,7 +19,6 @@ import {
   buildingGroupKey,
   recoverBuildingFactsFromBlock,
 } from "@/lib/extraction/building-facts";
-import { isValidSqft, rentPerSquareFoot } from "@/lib/calculations";
 import { parseCropMetadata } from "@/lib/photos/load-for-pdf";
 import { reportInputFingerprint } from "./fingerprint";
 import { parseNarrativeDocument } from "./narrative-document";
@@ -636,6 +639,46 @@ export async function assembleReportPayload(
   if (unsetTier.length > 0) {
     warnings.push(
       `${unsetTier.length} approved comparable(s) have no match tier (Strongest / Moderate / Context). Assign tiers in comparable review.`,
+    );
+  }
+
+  // Same building approved from multiple sources with a material rent gap — even when
+  // no conflict row was created at ingest (separate comparable_property ids).
+  const includedForConflictScan = assembledComps.filter(
+    (c) => c.includedInStats && c.monthlyRent != null,
+  );
+  const byBuilding = new Map<string, typeof includedForConflictScan>();
+  for (const c of includedForConflictScan) {
+    const key = buildingGroupKey(c.addressLine1) || c.comparablePropertyId;
+    const list = byBuilding.get(key) ?? [];
+    list.push(c);
+    byBuilding.set(key, list);
+  }
+  const multiSourceGaps: string[] = [];
+  for (const [, list] of byBuilding) {
+    const sources = [...new Set(list.map((c) => c.sourceType))];
+    if (sources.length < 2 || list.length < 2) continue;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const left = list[i]!;
+        const right = list[j]!;
+        if (left.sourceType === right.sourceType) continue;
+        const flag = flagRentDelta(
+          left.sourceType,
+          left.monthlyRent!,
+          right.sourceType,
+          right.monthlyRent!,
+        );
+        if (!flag.exceedsThreshold) continue;
+        multiSourceGaps.push(
+          `${left.name}: ${left.sourceType} $${left.monthlyRent} vs ${right.sourceType} $${right.monthlyRent} (Δ $${flag.absoluteDelta}; threshold $${DEFAULT_RENT_DELTA_THRESHOLD_USD})`,
+        );
+      }
+    }
+  }
+  if (multiSourceGaps.length > 0) {
+    warnings.push(
+      `${multiSourceGaps.length} same-building source rent difference(s) exceed $${DEFAULT_RENT_DELTA_THRESHOLD_USD}. Review in Resolve rent conflicts / comparable review before treating the blended average as final. ${multiSourceGaps.slice(0, 3).join("; ")}`,
     );
   }
 

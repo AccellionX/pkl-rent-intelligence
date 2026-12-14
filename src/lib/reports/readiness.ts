@@ -306,6 +306,19 @@ export function evaluatePayloadReadiness(
     });
   }
 
+  const multiSourceRentWarning = payload.quality.warnings.find((w) =>
+    /same-building source rent difference/i.test(w),
+  );
+  if (multiSourceRentWarning) {
+    readiness.warnings.push({
+      key: "multi_source_rent_gap",
+      class: "warning",
+      message: multiSourceRentWarning,
+      stepId: "conflicts",
+      acknowledgeable: true,
+    });
+  }
+
   readiness.blockingKeys = [
     ...readiness.required.map((r) => r.key),
     ...readiness.warnings

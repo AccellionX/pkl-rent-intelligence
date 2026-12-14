@@ -4,7 +4,12 @@ import {
   recoverBuildingFactsFromBlock,
 } from "@/lib/extraction/building-facts";
 import { ownerFacingComparableNote, looksLikePlaceholderNarrative } from "@/lib/reports/assemble";
-import { computeApprovedCompStats, isValidSqft, rentPerSquareFoot } from "@/lib/calculations";
+import {
+  computeApprovedCompStats,
+  flagRentDelta,
+  isValidSqft,
+  rentPerSquareFoot,
+} from "@/lib/calculations";
 import { looksCorruptedAddressPart } from "@/lib/extraction/apply-subject-identity";
 
 describe("recoverBuildingFactsFromBlock", () => {
@@ -157,6 +162,14 @@ describe("suspicious sqft pricing rules", () => {
     ]);
     expect(stats.eligibleGroupedCount).toBe(1);
     expect(stats.blendedAverageRent).toBe(1850);
+  });
+});
+
+describe("multi-source same-building rent gap", () => {
+  it("flags Rentometer vs HelloData deltas above $25 for 446 Waterman", () => {
+    const flag = flagRentDelta("rentometer", 1800, "hellodata", 1900);
+    expect(flag.exceedsThreshold).toBe(true);
+    expect(flag.absoluteDelta).toBe(100);
   });
 });
 
