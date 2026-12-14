@@ -67,6 +67,13 @@ async function main() {
         rentometerSetAverage: 1800,
         mlsSetAverage: null,
         hellodataSetAverage: null,
+        formulas: {
+          monthlyRent: "",
+          blendedAverage: "",
+          sameAddress: "",
+          psf: "",
+          rounding: "",
+        },
       },
       chart: {
         subjectRents: [1900],
@@ -152,7 +159,7 @@ async function main() {
       latestWeek: null,
       history: [],
       weeks: [],
-      scopeNote: "Weekly platform metrics are property-wide.",
+      scopeNote: "Weekly platform metrics are property-wide, not unit-type allocations.",
     },
     narrative: {
       document: {
@@ -185,7 +192,15 @@ async function main() {
       inputFingerprint: "fp",
       stale: false,
     },
-    quality: { warnings: [], incompleteFlags: [] },
+    quality: {
+      warnings: [],
+      blockers: [],
+      pendingConflictCount: 0,
+      blockedComparableCount: 0,
+      missingUnitTypeCount: 0,
+      provenance: [],
+    },
+    privacyNote: "Prospect contact details are not included in owner reports.",
   } as CanonicalReportPayload;
 
   const out = await renderReportPdfWithJsPdf({
