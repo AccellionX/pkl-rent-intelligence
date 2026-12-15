@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, Building2, Download, HardDrive } from "lucide-react";
+import { AlertCircle, Building2, Download } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { GuidedReportChrome } from "@/components/buildings/guided-report-chrome";
@@ -27,10 +27,13 @@ import {
 } from "@/lib/reports/report-entry";
 import { idempotentHeaders, newIdempotencyKey } from "@/lib/ui/idempotency-key";
 import {
-  isDriveFolderMissingReason,
   labelDriveBackupBlocker,
   labelDriveFolderStatus,
 } from "@/lib/ui/drive-folder-labels";
+import {
+  driveBackupOutcomeMessage,
+  resolveDownloadSaveUiState,
+} from "@/lib/ui/download-save-state";
 import { labelAssemblyStatus, labelNarrativeStatus, labelReportStatus } from "@/lib/ui/status-labels";
 import { apiErrorMessage, toUserFacingError } from "@/lib/ui/user-facing-error";
 import { toast } from "sonner";
@@ -103,6 +106,7 @@ type DriveStatus = {
   canBackup: boolean;
   blockers: string[];
   savedToDriveAt: string | null;
+  driveFileId: string | null;
   driveWebViewLink: string | null;
   driveBackupError: string | null;
   driveFileName: string | null;
@@ -110,6 +114,7 @@ type DriveStatus = {
   snapshotVersion: number | null;
   propertyFolderName: string | null;
   propertyFolderAssigned: boolean;
+  inputsChangedSinceBackup?: boolean;
 };
 
 function downloadBase64Pdf(base64: string, filename: string) {
@@ -423,6 +428,22 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
     };
   }, [reportId, statusTick, showDownloadWorkspace]);
 
+  // Auto-refresh readiness when staff return after uploading/replacing sources.
+  useEffect(() => {
+    if (!showDownloadWorkspace || !reportId) return;
+    function refresh() {
+      if (document.visibilityState === "visible") {
+        setStatusTick((n) => n + 1);
+      }
+    }
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [showDownloadWorkspace, reportId]);
+
   async function refreshDrive(expectedGen?: number) {
     if (!reportId) return null;
     const res = await fetch(`/api/reports/${reportId}/drive`);
@@ -496,39 +517,14 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
     });
   }
 
-  async function lockSnapshot() {
+  async function generateFinalAndSave() {
     if (!reportId) return;
     await run(async () => {
       setMessage(null);
-      try {
-        const res = await fetch(`/api/reports/${reportId}/snapshot`, {
-          method: "POST",
-          headers: idempotentHeaders(newIdempotencyKey()),
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(apiErrorMessage(json, "Could not lock report snapshot"));
-        setMessage(
-          json.data?.snapshot?.reused
-            ? `Using approved report version ${json.data?.snapshot?.version ?? "—"}. Generate the final PDF when ready.`
-            : `New approved report version ${json.data?.snapshot?.version ?? "—"} created. Generate the final PDF when ready.`,
-        );
-        toast.success("Approved report version ready");
-        setStatusTick((n) => n + 1);
-      } catch (e) {
-        const msg = toUserFacingError(e, "Could not lock report snapshot");
-        setMessage(msg);
-        toast.error(msg);
-      }
-    });
-  }
-
-  async function finalize() {
-    if (!reportId) return;
-    await run(async () => {
-      setMessage(null);
+      const folderReady = Boolean(drive?.propertyFolderAssigned);
       const idempotencyKey = newIdempotencyKey();
       try {
-        // Lock a fresh snapshot first so layout/photo changes are included.
+        // Lock snapshot (idempotent when inputs unchanged).
         const snapRes = await fetch(`/api/reports/${reportId}/snapshot`, {
           method: "POST",
           headers: idempotentHeaders(newIdempotencyKey()),
@@ -538,10 +534,16 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
           throw new Error(
             apiErrorMessage(
               snapJson,
-              "Lock a snapshot after approving the narrative, then store the final PDF.",
+              "Approve the narrative, then generate the final PDF.",
             ),
           );
         }
+
+        setMessage(
+          folderReady
+            ? "Generating final PDF and saving to Google Drive…"
+            : "Generating final PDF…",
+        );
 
         const res = await fetch(`/api/reports/${reportId}/pdf/finalize`, {
           method: "POST",
@@ -563,44 +565,129 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
             Array.isArray(blockers) && blockers.length > 0
               ? blockers.map((b: string) => toUserFacingError(b, b)).join(" ")
               : null;
-          const raw =
-            blockerText || apiErrorMessage(json, "Could not finalize PDF");
-          if (/snapshot/i.test(raw)) {
-            throw new Error(
-              "Lock a snapshot after approving the narrative, then store the final PDF.",
+          throw new Error(
+            blockerText || apiErrorMessage(json, "Could not generate the final PDF"),
+          );
+        }
+
+        const version = json.data?.version as number | undefined;
+        let driveStatus =
+          (json.data?.driveStatus as string | undefined) ?? "not_saved";
+        let driveBackupMessage =
+          (json.data?.driveBackupMessage as string | undefined) ?? null;
+
+        // Complete the report so automatic Drive backup can run (sent → backup).
+        let currentStatus = drive?.reportStatus ?? null;
+        if (currentStatus === "in_progress") {
+          await transitionTo("waiting_on_review");
+          currentStatus = "waiting_on_review";
+        }
+        if (currentStatus === "waiting_on_review") {
+          const transitionJson = await transitionTo("sent");
+          currentStatus = "sent";
+          const auto = transitionJson.data?.driveBackup as
+            | { attempted: false; reason?: string }
+            | { attempted: true; ok: true; status?: string; driveFileName?: string }
+            | { attempted: true; ok: false; message?: string }
+            | null
+            | undefined;
+          if (auto?.attempted && auto.ok) {
+            driveStatus =
+              auto.status === "already_saved" ? "already_saved" : "saved_to_drive";
+          } else if (auto?.attempted && !auto.ok) {
+            driveStatus = "backup_failed";
+            driveBackupMessage =
+              "message" in auto ? (auto.message ?? null) : null;
+          } else if (auto && !auto.attempted) {
+            driveStatus = "skipped";
+            driveBackupMessage = auto.reason ?? null;
+          }
+        } else if (
+          currentStatus === "sent" &&
+          folderReady &&
+          driveStatus !== "saved_to_drive" &&
+          driveStatus !== "already_saved"
+        ) {
+          setDriveSaving(true);
+          const driveRes = await fetch(`/api/reports/${reportId}/drive`, {
+            method: "POST",
+            headers: idempotentHeaders(newIdempotencyKey()),
+          });
+          const driveJson = await driveRes.json();
+          if (driveRes.ok && driveJson.ok) {
+            const backup = driveJson.data?.backup;
+            driveStatus =
+              backup?.status === "already_saved" ? "already_saved" : "saved_to_drive";
+          } else {
+            driveStatus = "backup_failed";
+            driveBackupMessage = apiErrorMessage(
+              driveJson,
+              "Could not save PDF to Google Drive",
             );
           }
-          throw new Error(raw);
         }
-        setMessage(
-          json.data.pageCount != null
-            ? `Final PDF ready (version ${json.data.version}, ${json.data.pageCount} pages). Downloading…`
-            : `Final PDF ready (version ${json.data.version}). Downloading…`,
-        );
-        toast.success("Final PDF ready");
+
+        if (folderReady && driveStatus !== "backup_failed") {
+          setDriveSaving(true);
+          const settled = await pollDriveUntilSettled();
+          if (settled?.reportStatus === "saved_to_drive") {
+            driveStatus = "saved_to_drive";
+          } else if (settled?.driveBackupError) {
+            driveStatus = "backup_failed";
+            driveBackupMessage = settled.driveBackupError;
+          }
+        } else {
+          setDriveSaving(false);
+          await refreshDrive();
+        }
+
+        const outcome = driveBackupOutcomeMessage({
+          folderConfigured: folderReady,
+          driveStatus,
+          driveBackupMessage,
+          version,
+        });
+        setMessage(outcome);
+
+        if (driveStatus === "backup_failed") {
+          toast.success("Final PDF ready");
+          toast.error(
+            toUserFacingError(
+              driveBackupMessage,
+              "PDF ready — Drive backup failed. You can retry without regenerating.",
+            ),
+          );
+        } else if (
+          driveStatus === "saved_to_drive" ||
+          driveStatus === "already_saved"
+        ) {
+          toast.success("PDF saved and backed up to Google Drive.");
+        } else if (!folderReady) {
+          toast.success("Final PDF ready");
+          toast.message("Google Drive backup not configured.");
+        } else {
+          toast.success("Final PDF ready");
+        }
+
         try {
           if (json.data.pdfBase64 && json.data.filename) {
             downloadBase64Pdf(json.data.pdfBase64, json.data.filename);
           } else {
             await downloadStoredPdf(reportId);
           }
-          setMessage(
-            json.data.pageCount != null
-              ? `Final PDF downloaded (version ${json.data.version}, ${json.data.pageCount} pages).`
-              : `Final PDF downloaded (version ${json.data.version}).`,
-          );
         } catch (downloadErr) {
-          setMessage(
+          toast.error(
             toUserFacingError(
               downloadErr,
-              "Final PDF was stored, but download did not start. Use Download final PDF.",
+              "PDF was stored, but download did not start. Use Download latest PDF.",
             ),
           );
         }
-        await refreshDrive();
+
         setStatusTick((n) => n + 1);
       } catch (e) {
-        const msg = toUserFacingError(e, "Could not finalize PDF");
+        setDriveSaving(false);
+        const msg = toUserFacingError(e, "Could not generate the final PDF");
         setMessage(msg);
         toast.error(msg);
       }
@@ -636,79 +723,6 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
     return json;
   }
 
-  async function markFinalized() {
-    if (!reportId) return;
-    const folderReady = Boolean(drive?.propertyFolderAssigned);
-    if (!folderReady) {
-      const proceed = window.confirm(
-        "You can complete this report now. Google Drive backup is not set up for this property yet, so the PDF will not be saved to Drive automatically. Continue?",
-      );
-      if (!proceed) return;
-    }
-    await run(async () => {
-      try {
-        // Lifecycle: in_progress → waiting_on_review → sent (then optional Drive).
-        if (drive?.reportStatus === "in_progress") {
-          await transitionTo("waiting_on_review");
-        }
-        const json = await transitionTo("sent");
-        const driveBackup = json.data?.driveBackup as
-          | { attempted: false; reason?: string }
-          | { attempted: true; ok: true; driveFileName?: string }
-          | { attempted: true; ok: false; message?: string }
-          | null
-          | undefined;
-
-        if (folderReady) {
-          setDriveSaving(true);
-          const settled = await pollDriveUntilSettled();
-          if (
-            (driveBackup?.attempted && driveBackup.ok) ||
-            settled?.reportStatus === "saved_to_drive"
-          ) {
-            toast.success("Report completed and saved to Google Drive.");
-          } else if (driveBackup?.attempted && !driveBackup.ok) {
-            toast.success("Report completed.");
-            toast.error(
-              toUserFacingError(
-                "message" in driveBackup ? driveBackup.message : null,
-                "Could not save to Google Drive. You can retry from this page.",
-              ),
-            );
-          } else if (settled?.driveBackupError) {
-            toast.success("Report completed.");
-            toast.error(
-              toUserFacingError(
-                settled.driveBackupError,
-                "Could not save to Google Drive. You can retry from this page.",
-              ),
-            );
-          } else {
-            toast.success("Report completed.");
-          }
-        } else {
-          setDriveSaving(false);
-          toast.success("Report completed.");
-          if (
-            !driveBackup?.attempted &&
-            isDriveFolderMissingReason(
-              driveBackup && "reason" in driveBackup ? driveBackup.reason : null,
-            )
-          ) {
-            toast.message(
-              "Set up a Google Drive folder anytime, then return here to save this PDF — no need to regenerate it.",
-            );
-          }
-          await refreshDrive();
-        }
-        setStatusTick((n) => n + 1);
-      } catch (e) {
-        setDriveSaving(false);
-        toast.error(toUserFacingError(e, "Could not mark the report as completed"));
-      }
-    });
-  }
-
   async function saveToDrive() {
     if (!reportId) return;
     await run(async () => {
@@ -725,19 +739,28 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
         }
         const backup = json.data.backup;
         const settled = await pollDriveUntilSettled();
+        const outcome = driveBackupOutcomeMessage({
+          folderConfigured: true,
+          driveStatus:
+            backup.status === "already_saved" || backup.replayed
+              ? "already_saved"
+              : "saved_to_drive",
+          version: settled?.snapshotVersion ?? backup.version,
+        });
         setMessage(
-          backup.status === "already_saved" || backup.replayed
-            ? `Already saved to Google Drive (${backup.driveFileName}).`
-            : `Report saved to Google Drive: ${backup.driveFileName ?? settled?.driveFileName ?? ""}`,
+          backup.driveFileName
+            ? `${outcome} ${backup.driveFileName}`
+            : outcome,
         );
         toast.success(
-          backup.status === "already_saved"
-            ? "Already saved to Google Drive."
-            : "Report saved to Google Drive.",
+          backup.status === "already_saved" || backup.replayed
+            ? "Report is up to date and backed up."
+            : "PDF saved and backed up to Google Drive.",
         );
+        setStatusTick((n) => n + 1);
       } catch (e) {
         const msg = toUserFacingError(e, "Could not save PDF to Google Drive");
-        setMessage(msg);
+        setMessage(`PDF ready — Drive backup failed. ${msg}`);
         toast.error(msg);
         setDriveSaving(false);
         await refreshDrive();
@@ -1046,8 +1069,8 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                 <div>
                   <CardTitle>Download and save</CardTitle>
                   <CardDescription>
-                    Generate the final PDF when the report is ready, then download it. Google Drive
-                    backup is optional.
+                    Generate the final PDF when ready. If a Google Drive folder is set up, backup
+                    runs automatically.
                   </CardDescription>
                 </div>
               </CardHeader>
@@ -1078,24 +1101,36 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                   const allPendingAcked =
                     pendingAckKeys.length === 0 ||
                     pendingAckKeys.every((key) => ackedWarningKeys[key]);
-                  const canGenerateFinal = Boolean(
-                    reportId &&
-                      (status?.finalization?.ok ||
-                        (Boolean(status?.finalization?.readyAfterAck) && allPendingAcked)),
-                  );
                   const blockers = status?.finalization?.blockers ?? [];
                   const hardBlocked = blockers.length > 0;
+                  const narrativeStale =
+                    status?.narrativeStatus === "stale" ||
+                    Boolean(
+                      status?.finalization?.blockers?.some((b) =>
+                        /stale|changed after/i.test(b),
+                      ),
+                    );
+                  const ui = resolveDownloadSaveUiState({
+                    readiness: status
+                      ? {
+                          finalizationOk: Boolean(status.finalization?.ok),
+                          readyAfterAck: Boolean(status.finalization?.readyAfterAck),
+                          allPendingAcked,
+                          hardBlocked,
+                          narrativeStatus: status.narrativeStatus,
+                          narrativeStale,
+                          eligibleGroupedCount: status.eligibleGroupedCount,
+                          assemblyStatus: status.assemblyStatus,
+                        }
+                      : null,
+                    drive,
+                  });
                   const waitingOnAck =
-                    !canGenerateFinal &&
+                    !ui.primaryEnabled &&
                     !hardBlocked &&
                     Boolean(status?.finalization?.readyAfterAck) &&
                     pendingAckKeys.length > 0 &&
                     !allPendingAcked;
-                  const unknownBlock =
-                    !canGenerateFinal &&
-                    Boolean(status) &&
-                    !hardBlocked &&
-                    !waitingOnAck;
 
                   return (
                     <>
@@ -1120,42 +1155,75 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                       Retry status check
                     </Button>
                   </div>
-                ) : status ? (
+                ) : (
                   <div className="space-y-3" aria-live="polite">
-                    <div className="rounded-lg border border-border bg-surface-muted/50 p-3 text-sm">
+                    <div className="rounded-lg border border-border bg-surface-muted/50 p-3 text-sm space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-navy">Ready for final PDF</span>
-                        <Badge variant={canGenerateFinal ? "success" : "warning"}>
-                          {canGenerateFinal ? "Yes — ready to generate" : "Not yet"}
+                        <span className="font-medium text-navy">{ui.statusHeadline}</span>
+                        <Badge
+                          variant={
+                            drive?.reportStatus === "saved_to_drive" &&
+                            !drive.inputsChangedSinceBackup
+                              ? "success"
+                              : ui.primaryEnabled
+                                ? "success"
+                                : "warning"
+                          }
+                        >
+                          {drive?.reportStatus
+                            ? labelReportStatus(drive.reportStatus)
+                            : "Checking"}
                         </Badge>
                       </div>
-                      <div className="mt-2 space-y-1 text-ink-muted">
+                      <div className="space-y-1 text-ink-muted">
                         <div>
                           Report data:{" "}
-                          {status.assemblyStatus
+                          {status?.assemblyStatus
                             ? labelAssemblyStatus(status.assemblyStatus)
                             : "—"}
                         </div>
                         <div>
-                          Approved buildings in pricing set:{" "}
-                          {status.eligibleGroupedCount ?? "—"}
+                          Approved buildings: {status?.eligibleGroupedCount ?? "—"}
                         </div>
                         <div>
                           Narrative:{" "}
-                          {status.narrativeStatus
+                          {status?.narrativeStatus
                             ? labelNarrativeStatus(status.narrativeStatus)
                             : "Not started"}
                         </div>
+                        <div>
+                          Finalized version:{" "}
+                          {drive?.snapshotVersion != null
+                            ? `v${drive.snapshotVersion}`
+                            : "—"}
+                          {drive?.finalPdfStored ? " · PDF stored" : ""}
+                        </div>
+                        <div>
+                          Google Drive:{" "}
+                          {labelDriveFolderStatus(
+                            Boolean(drive?.propertyFolderAssigned),
+                            drive?.propertyFolderName ?? null,
+                          )}
+                        </div>
+                        {drive?.savedToDriveAt ? (
+                          <div>
+                            Last successful backup:{" "}
+                            {new Date(drive.savedToDriveAt).toLocaleString()}
+                            {drive.driveFileName ? ` · ${drive.driveFileName}` : ""}
+                          </div>
+                        ) : null}
+                        {ui.statusDetail ? <div>{ui.statusDetail}</div> : null}
                       </div>
-                      <Button
-                        className="mt-2"
-                        size="sm"
-                        variant="ghost"
-                        pending={statusLoading}
-                        onClick={() => setStatusTick((n) => n + 1)}
-                      >
-                        Refresh status
-                      </Button>
+                      {drive?.driveWebViewLink ? (
+                        <a
+                          href={drive.driveWebViewLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-block text-sm text-navy underline-offset-2 hover:underline"
+                        >
+                          Open in Google Drive
+                        </a>
+                      ) : null}
                     </div>
 
                     {hardBlocked ? (
@@ -1168,10 +1236,6 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                           <div className="min-w-0 space-y-2">
                             <p className="font-semibold">
                               Finish these items before generating the final PDF
-                            </p>
-                            <p className="text-amber-900/90">
-                              The gold button stays unavailable until each item below is resolved.
-                              You can still preview a draft PDF.
                             </p>
                             <ul className="space-y-2">
                               {blockers.map((b) => {
@@ -1217,281 +1281,93 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                         }`}
                         role={waitingOnAck ? "alert" : undefined}
                       >
-                        <div className="flex items-start gap-2">
-                          <AlertCircle
-                            className={`mt-0.5 h-4 w-4 shrink-0 ${
-                              waitingOnAck ? "text-amber-800" : "text-ink-muted"
-                            }`}
-                          />
-                          <div className="min-w-0 space-y-2">
-                            <p className="font-semibold">
-                              Confirm each item below to unlock the final PDF
-                            </p>
-                            <p className="text-xs opacity-90">
-                              These are data warnings, not optional extras — the final PDF stays
-                              locked until each one is confirmed.
-                            </p>
-                            {pendingAckKeys.map((key) => (
-                              <label key={key} className="flex items-start gap-2">
-                                <input
-                                  type="checkbox"
-                                  className="mt-0.5"
-                                  checked={Boolean(ackedWarningKeys[key])}
-                                  onChange={(e) =>
-                                    setAckedWarningKeys((prev) => ({
-                                      ...prev,
-                                      [key]: e.target.checked,
-                                    }))
-                                  }
-                                />
-                                <span>{labelAckWarningKey(key)}</span>
-                              </label>
-                            ))}
-                          </div>
-                        </div>
+                        <p className="font-semibold mb-2">
+                          Confirm each item below to unlock the final PDF
+                        </p>
+                        {pendingAckKeys.map((key) => (
+                          <label key={key} className="flex items-start gap-2 mb-2 last:mb-0">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5"
+                              checked={Boolean(ackedWarningKeys[key])}
+                              onChange={(e) =>
+                                setAckedWarningKeys((prev) => ({
+                                  ...prev,
+                                  [key]: e.target.checked,
+                                }))
+                              }
+                            />
+                            <span>{labelAckWarningKey(key)}</span>
+                          </label>
+                        ))}
                       </div>
                     ) : null}
-
-                    {unknownBlock ? (
-                      <div
-                        className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
-                        role="alert"
-                      >
-                        <div className="flex items-start gap-2">
-                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
-                          <div className="space-y-1">
-                            <p className="font-semibold">Final PDF is not ready yet</p>
-                            <p>
-                              Narrative:{" "}
-                              {status.narrativeStatus
-                                ? labelNarrativeStatus(status.narrativeStatus)
-                                : "Not started"}
-                              . Approved buildings in pricing set:{" "}
-                              {status.eligibleGroupedCount ?? "—"}. Use Preview draft PDF to review
-                              the current layout, or finish earlier steps and click Refresh status.
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <div
-                    className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
-                    role="status"
-                  >
-                    Select a report above to see what is still needed before the final PDF.
                   </div>
                 )}
-
-                <div className="space-y-2">
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="gold"
-                      onClick={() => void finalize()}
-                      pending={pending}
-                      disabled={!canGenerateFinal}
-                      title={
-                        canGenerateFinal
-                          ? "Generate and download the final PDF"
-                          : hardBlocked
-                            ? "Resolve the items listed above first"
-                            : waitingOnAck
-                              ? "Check the confirmation boxes above first"
-                              : "Report is not ready for a final PDF yet"
-                      }
-                    >
-                      <Download className="h-4 w-4" />
-                      Generate and download final PDF
-                    </Button>
-                    {drive?.finalPdfStored ? (
-                      <Button
-                        variant="outline"
-                        onClick={() => void downloadFinalPdf()}
-                        pending={pending}
-                        disabled={!reportId}
-                        title="Downloads the last stored file. Use Generate to rebuild with the latest layout and data."
-                      >
-                        Download last stored PDF
-                      </Button>
-                    ) : null}
-                    <Button
-                      variant="outline"
-                      onClick={() => void generateDraft()}
-                      pending={pending}
-                      disabled={!reportId}
-                    >
-                      Preview draft PDF
-                    </Button>
-                    {status?.narrativeStatus === "approved" ? (
-                      <Button
-                        variant="outline"
-                        onClick={() => void lockSnapshot()}
-                        pending={pending}
-                        disabled={!reportId}
-                      >
-                        Refresh approved version
-                      </Button>
-                    ) : null}
-                  </div>
-                  {!canGenerateFinal && status ? (
-                    <p className="text-sm font-medium text-amber-950" role="status">
-                      {hardBlocked
-                        ? "Final PDF is locked until the highlighted issues above are fixed."
-                        : waitingOnAck
-                          ? "Final PDF unlocks after you check the confirmation boxes above."
-                          : "Final PDF is not ready yet — refresh status or finish earlier report steps."}
-                    </p>
-                  ) : null}
-                  {drive?.finalPdfStored ? (
-                    <p className="text-xs text-ink-muted">
-                      “Download last stored PDF” returns the previous file. To see layout and data
-                      fixes, use <span className="font-medium">Generate and download final PDF</span>{" "}
-                      again (after the report is ready).
-                    </p>
-                  ) : null}
-                </div>
-                {message ? (
-                  <p className="text-xs text-ink-muted" role="status">
-                    {message}
-                  </p>
-                ) : null}
-                    </>
-                  );
-                })()}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <HardDrive className="h-4 w-4" />
-                  Save to Google Drive
-                </CardTitle>
-                <CardDescription>
-                  Optional backup after the final PDF is stored. You can download the PDF without
-                  Google Drive. Set up a folder later and save without regenerating the report.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3 text-sm">
-                {drive &&
-                !drive.propertyFolderAssigned &&
-                drive.reportStatus !== "saved_to_drive" ? (
-                  <div
-                    className="rounded-lg border border-amber-200 bg-amber-50/80 p-3 space-y-2"
-                    role="status"
-                  >
-                    <p className="font-medium text-navy">Google Drive backup is not set up</p>
-                    <p className="text-ink-muted">
-                      You can still store the final PDF, mark the report complete, and download it.
-                      Choose a backup folder when you are ready, then return here to save this PDF.
-                    </p>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        router.push(`/buildings/${propertyId}#property-drive-folder`)
-                      }
-                    >
-                      Set up backup folder
-                    </Button>
-                  </div>
-                ) : null}
 
                 {driveSaving ? (
                   <div
                     className="rounded-lg border border-border bg-surface-muted/50 p-3 text-sm"
                     aria-live="polite"
                   >
-                    Saving to Google Drive…
+                    PDF generated. Saving to Google Drive…
                   </div>
-                ) : drive ? (
-                  <div className="rounded-lg border border-border bg-surface-muted/50 p-3 space-y-1">
-                    <p>
-                      Report status:{" "}
-                      <span className="font-medium text-navy">
-                        {labelReportStatus(drive.reportStatus)}
-                      </span>
-                    </p>
-                    <p>
-                      Backup folder:{" "}
-                      <span className="font-medium text-navy">
-                        {labelDriveFolderStatus(
-                          drive.propertyFolderAssigned,
-                          drive.propertyFolderName,
-                        )}
-                      </span>
-                    </p>
-                    <p>
-                      Final PDF: {drive.finalPdfStored ? "Ready" : "Not stored yet"}
-                      {drive.snapshotVersion != null ? ` (version ${drive.snapshotVersion})` : ""}
-                    </p>
-                    {drive.reportStatus === "saved_to_drive" && drive.savedToDriveAt ? (
-                      <p>
-                        Saved to Google Drive:{" "}
-                        {new Date(drive.savedToDriveAt).toLocaleString()}
-                        {drive.driveFileName ? ` · ${drive.driveFileName}` : ""}
-                      </p>
-                    ) : null}
-                    {drive.reportStatus === "saved_to_drive" && drive.driveWebViewLink ? (
-                      <a
-                        href={drive.driveWebViewLink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-block text-navy underline-offset-2 hover:underline"
-                      >
-                        Open in Google Drive
-                      </a>
-                    ) : null}
-                    {drive.driveBackupError ? (
-                      <p className="text-rose-800" role="status">
-                        {toUserFacingError(
-                          drive.driveBackupError,
-                          "Could not save to Google Drive. You can retry after checking the folder.",
-                        )}
-                      </p>
-                    ) : null}
-                    {drive.blockers.length > 0 && drive.reportStatus !== "saved_to_drive" ? (
-                      <ul className="list-disc pl-5 text-xs text-ink-muted">
-                        {drive.blockers.map((b) => (
-                          <li key={b}>{labelDriveBackupBlocker(b)}</li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                ) : (
-                  <p className="text-ink-muted">Checking backup status…</p>
-                )}
+                ) : null}
 
                 <div className="flex flex-wrap gap-2">
-                  {drive?.reportStatus === "waiting_on_review" ||
-                  drive?.reportStatus === "in_progress" ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      pending={pending}
-                      disabled={!drive?.finalPdfStored}
-                      onClick={() => void markFinalized()}
-                    >
-                      Mark report complete
-                    </Button>
-                  ) : null}
                   <Button
                     variant="gold"
-                    size="sm"
-                    pending={pending}
-                    disabled={
-                      !reportId ||
-                      (!drive?.canBackup && drive?.reportStatus !== "saved_to_drive")
-                    }
-                    onClick={() => void saveToDrive()}
+                    onClick={() => void generateFinalAndSave()}
+                    pending={pending || driveSaving}
+                    disabled={!reportId || !ui.primaryEnabled}
+                    title={ui.primaryTitle}
                   >
-                    {drive?.reportStatus === "saved_to_drive"
-                      ? "Already saved to Google Drive"
-                      : drive?.driveBackupError
-                        ? "Retry Google Drive backup"
-                        : "Save to Google Drive"}
+                    <Download className="h-4 w-4" />
+                    {ui.primaryLabel}
                   </Button>
+                  {ui.showPreview ? (
+                    <Button
+                      variant="outline"
+                      onClick={() => void generateDraft()}
+                      pending={pending}
+                      disabled={!reportId}
+                    >
+                      Preview PDF
+                    </Button>
+                  ) : null}
+                  {ui.showDownloadLatest ? (
+                    <Button
+                      variant="outline"
+                      onClick={() => void downloadFinalPdf()}
+                      pending={pending}
+                      disabled={!reportId}
+                    >
+                      Download latest PDF
+                    </Button>
+                  ) : null}
+                  {ui.showRetryDrive ? (
+                    <Button
+                      variant="outline"
+                      onClick={() => void saveToDrive()}
+                      pending={pending || driveSaving}
+                      disabled={!reportId}
+                    >
+                      Retry Drive backup
+                    </Button>
+                  ) : null}
+                  {ui.showStartUpdateReport ? (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setShowStartReport(true);
+                        toast.message(
+                          "Create an update report to review new source data and generate the next PDF version.",
+                        );
+                      }}
+                    >
+                      Start update report
+                    </Button>
+                  ) : null}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -1500,10 +1376,35 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                     }
                   >
                     {drive?.propertyFolderAssigned
-                      ? "Open backup folder settings"
-                      : "Set up backup folder"}
+                      ? "Drive folder settings"
+                      : "Configure Google Drive backup"}
                   </Button>
                 </div>
+                {message ? (
+                  <p className="text-xs text-ink-muted" role="status">
+                    {message}
+                  </p>
+                ) : null}
+                {drive?.driveBackupError && ui.showRetryDrive ? (
+                  <p className="text-sm text-rose-800" role="status">
+                    {toUserFacingError(
+                      drive.driveBackupError,
+                      "PDF ready — Drive backup failed. Retry uses the same stored PDF.",
+                    )}
+                  </p>
+                ) : null}
+                {drive?.blockers.length &&
+                drive.reportStatus !== "saved_to_drive" &&
+                !ui.showRetryDrive ? (
+                  <ul className="list-disc pl-5 text-xs text-ink-muted">
+                    {drive.blockers.map((b) => (
+                      <li key={b}>{labelDriveBackupBlocker(b)}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                    </>
+                  );
+                })()}
               </CardContent>
             </Card>
 

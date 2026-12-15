@@ -46,6 +46,11 @@ export type ReportDriveStatus = {
   snapshotVersion: number | null;
   propertyFolderName: string | null;
   propertyFolderAssigned: boolean;
+  /**
+   * True when property source documents or approved comps were updated after
+   * the last successful Drive backup / finalization timestamp.
+   */
+  inputsChangedSinceBackup: boolean;
 };
 
 export async function getReportDriveStatus(
@@ -110,11 +115,20 @@ export async function getReportDriveStatus(
     blockers.push("Mark the report as finalized before saving to Drive.");
   }
 
+  const backupAt =
+    reportRow.saved_to_drive_at ?? snapshot?.drive_confirmed_at ?? null;
+  const inputsChangedSinceBackup = await detectInputsChangedSinceBackup({
+    supabase,
+    propertyId: reportRow.property_id,
+    backupAt,
+    reportStatus: reportRow.status,
+  });
+
   return {
     reportStatus: reportRow.status,
     canBackup: blockers.length === 0 && reportRow.status !== "saved_to_drive",
     blockers,
-    savedToDriveAt: reportRow.saved_to_drive_at ?? snapshot?.drive_confirmed_at ?? null,
+    savedToDriveAt: backupAt,
     driveFileId: snapshot?.drive_file_id ?? reportRow.drive_file_id,
     driveWebViewLink: snapshot?.drive_web_view_link ?? reportRow.drive_web_view_link,
     driveBackupError: reportRow.drive_backup_error,
@@ -123,7 +137,44 @@ export async function getReportDriveStatus(
     snapshotVersion: snapshot?.version ?? null,
     propertyFolderName: property?.drive_folder_name ?? null,
     propertyFolderAssigned,
+    inputsChangedSinceBackup,
   };
+}
+
+async function detectInputsChangedSinceBackup(opts: {
+  supabase: Client;
+  propertyId: string;
+  backupAt: string | null;
+  reportStatus: string;
+}): Promise<boolean> {
+  if (opts.reportStatus !== "saved_to_drive" || !opts.backupAt) return false;
+  const cutoff = opts.backupAt;
+
+  const { data: docs } = await opts.supabase
+    .from("source_documents")
+    .select("created_at")
+    .eq("property_id", opts.propertyId)
+    .gt("created_at", cutoff)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (docs?.length) return true;
+
+  const { data: comps } = await opts.supabase
+    .from("comparable_properties")
+    .select("id")
+    .eq("subject_property_id", opts.propertyId)
+    .limit(200);
+  const compIds = (comps ?? []).map((c) => c.id);
+  if (!compIds.length) return false;
+
+  const { data: units } = await opts.supabase
+    .from("comparable_unit_data")
+    .select("id, updated_at")
+    .in("comparable_property_id", compIds)
+    .eq("status", "approved")
+    .gt("updated_at", cutoff)
+    .limit(1);
+  return Boolean(units?.length);
 }
 
 /**

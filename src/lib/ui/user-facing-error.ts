@@ -33,9 +33,9 @@ const TECHNICAL_PATTERNS: Array<{ re: RegExp; message: string }> = [
     message: "Approve the narrative and lock a snapshot before storing the final PDF.",
   },
   {
-    re: /already saved to Google Drive|saved to Drive cannot be edited/i,
+    re: /already saved to Google Drive|saved to Drive cannot be edited|already saved to Drive — PDF is locked/i,
     message:
-      "This report is already saved to Google Drive. Start a new report run if you need changes.",
+      "This report version is locked and backed up. Start an update report to review changes and create the next version.",
   },
   {
     re: /recommended rent range|Set the recommended rent range/i,

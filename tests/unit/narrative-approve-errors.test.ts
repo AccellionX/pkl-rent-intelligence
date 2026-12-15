@@ -26,7 +26,10 @@ describe("narrative approve error surfacing", () => {
       toUserFacingError(
         "This report is already saved to Google Drive and can’t be edited. Start a new report run if you need changes.",
       ),
-    ).toMatch(/Google Drive/i);
+    ).toMatch(/locked and backed up|update report/i);
+    expect(
+      toUserFacingError("Report already saved to Drive — PDF is locked"),
+    ).toMatch(/update report/i);
   });
 
   it("does not leave plain Errors as opaque Unexpected server error for known cases", () => {

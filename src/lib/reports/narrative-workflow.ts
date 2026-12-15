@@ -20,7 +20,7 @@ type Client = SupabaseClient<Database>;
 function assertEditable(status: string) {
   if (status === "saved_to_drive") {
     throw validationError(
-      "This report is already saved to Google Drive and can’t be edited. Start a new report run if you need changes.",
+      "This report version is locked and backed up. Start an update report to review changes and create the next version.",
     );
   }
 }

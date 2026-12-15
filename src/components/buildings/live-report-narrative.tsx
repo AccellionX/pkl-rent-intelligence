@@ -302,8 +302,8 @@ function LiveReportNarrativeInner({ propertyId }: { propertyId: string }) {
     }
     if (payload?.report.status === "saved_to_drive") {
       showActionError(
-        "This report is already saved to Google Drive. Start a new report run if you need changes.",
-        "This report is already saved to Google Drive. Start a new report run if you need changes.",
+        "This report version is locked and backed up. Start an update report to review changes and create the next version.",
+        "This report version is locked and backed up. Start an update report to review changes and create the next version.",
       );
       return;
     }
