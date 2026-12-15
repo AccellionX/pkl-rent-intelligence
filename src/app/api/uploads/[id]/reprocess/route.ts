@@ -160,7 +160,9 @@ export async function POST(_request: Request, context: RouteContext) {
           extractions: extractions ?? [],
           matchSummary: result.matchSummary,
           conflictCount: result.conflictCount,
-          note: "Prior review decisions were not overwritten; new candidates remain pending; finalized snapshots unchanged",
+          daysOnMarketBackfill: result.daysOnMarketBackfill,
+          note:
+            "Prior review decisions were not overwritten; new candidates remain pending; finalized snapshots unchanged. Missing HelloData listing days on market were backfilled only where previously blank.",
         });
       }
 

@@ -55,6 +55,7 @@ type CandidateNormalized = {
     sqft: number | null;
     psf: number | null;
     available: boolean;
+    daysOnMarket?: number | null;
   }>;
   match?: {
     matchedId?: string | null;
@@ -408,9 +409,15 @@ export async function POST(request: Request, context: RouteContext) {
             sqft_min: sqft,
             sqft_max: sqft,
             psf,
-            // Preserve source DOM when present (MLS, Rentometer, HelloData).
-            // Do not invent DOM from market-wide HelloData metrics.
-            days_on_market: candidate.daysOnMarket ?? null,
+            // Preserve source DOM when present (MLS, Rentometer, HelloData building DOM).
+            // Do not invent DOM from market-wide HelloData Unit Type Metrics.
+            days_on_market:
+              (typeof candidate.daysOnMarket === "number"
+                ? candidate.daysOnMarket
+                : null) ??
+              (typeof hdUnit?.daysOnMarket === "number"
+                ? hdUnit.daysOnMarket
+                : null),
             status: "approved",
             has_available_data: hasAvailableData,
             community_amenities: communityAmenities,

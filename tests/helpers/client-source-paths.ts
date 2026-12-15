@@ -47,6 +47,12 @@ export const CLIENT_REL = {
     "30 Veterans 1BR report - source files",
     "06 HelloData report 11-08-2026.pdf",
   ],
+  /** Repo-local Nov HelloData copy under references/ (gitignored). */
+  hellodataVeteransNov2026Pdf: [
+    "30-veterans",
+    "sources",
+    "06 HelloData report 11-08-2026.pdf",
+  ],
   /** Dec 2026 Bold Point / Veterans HelloData (image-encoded; needs Claude OCR). */
   hellodataVeteransDec2026Pdf: [
     "30-veterans",
@@ -95,7 +101,18 @@ export function resolveClientPath(
     relativeParts[0] === "30-veterans" ||
     relativeParts[0]?.startsWith("30 Veterans")
   ) {
-    return repoReferenceFile(...relativeParts);
+    const fromRefs = repoReferenceFile(...relativeParts);
+    if (fromRefs) return fromRefs;
+  }
+  // Nov Veterans HelloData may live under references/30-veterans/sources even when
+  // PKL_CLIENT_SOURCE_DIR points at the Downloads package folder.
+  if (relativeParts.some((p) => /HelloData/i.test(p))) {
+    const nov = repoReferenceFile(
+      "30-veterans",
+      "sources",
+      "06 HelloData report 11-08-2026.pdf",
+    );
+    if (nov && relativeParts.at(-1)?.includes("11-08-2026")) return nov;
   }
   return fromClientDir;
 }

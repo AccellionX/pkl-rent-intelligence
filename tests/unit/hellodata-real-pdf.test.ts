@@ -12,7 +12,9 @@ const REAL_855_HD =
   resolveClientPath("PKL_HELLODATA_855_PDF", ...CLIENT_REL.hellodata855Pdf) ?? "";
 
 const REAL_VETS_HD_NOV =
-  resolveClientPath("PKL_HELLODATA_VETS_PDF", ...CLIENT_REL.hellodataVeteransPdf) ?? "";
+  resolveClientPath("PKL_HELLODATA_VETS_PDF", ...CLIENT_REL.hellodataVeteransPdf) ||
+  resolveClientPath("PKL_HELLODATA_VETS_PDF", ...CLIENT_REL.hellodataVeteransNov2026Pdf) ||
+  "";
 
 const REAL_VETS_HD_DEC =
   process.env.PKL_HELLODATA_VETS_DEC_PDF?.trim() ||
@@ -61,7 +63,24 @@ describe("HelloData real PDF regression (local files only)", () => {
       expect(parsed.comparableBuildings).toHaveLength(4);
       const kettle = parsed.comparableBuildings.find((b) => /Kettle Point/i.test(b.name));
       expect(kettle?.unitTypes.find((u) => u.beds === 1)?.rent).toBe(2326);
+      // Building DOM from Rents by Unit Type — not market-wide 1BR DOM (48).
+      expect(kettle?.daysOnMarket).toBe(83);
+      const waterman = parsed.comparableBuildings.find((b) =>
+        /Waterman/i.test(b.name),
+      );
+      expect(waterman?.daysOnMarket).toBe(25);
+      const newport = parsed.comparableBuildings.find((b) =>
+        /Newport Avenue/i.test(b.name),
+      );
+      expect(newport?.daysOnMarket).toBe(96);
+      const eastPoint = parsed.comparableBuildings.find((b) =>
+        /East Point/i.test(b.name),
+      );
+      expect(eastPoint?.daysOnMarket).toBe(56);
       expect(parsed.marketMetrics.find((m) => m.beds === 1)?.daysOnMarket).toBe(48);
+      expect(kettle?.daysOnMarket).not.toBe(
+        parsed.marketMetrics.find((m) => m.beds === 1)?.daysOnMarket,
+      );
     },
     60_000,
   );

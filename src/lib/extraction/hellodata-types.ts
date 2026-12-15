@@ -1,6 +1,6 @@
 import type { ExtractionWarning, NormalizedAddressParts } from "./types";
 
-export const HELLODATA_PARSER_VERSION = "hellodata-v1";
+export const HELLODATA_PARSER_VERSION = "hellodata-v2";
 
 export interface HelloDataUnitTypeObservation {
   unitTypeLabel: string;
@@ -27,6 +27,11 @@ export interface HelloDataCompBuilding {
   unitAmenities: string[];
   /** Property website / listing URL when present in the source card text. */
   websiteUrl: string | null;
+  /**
+   * Building-level Days on Market from HelloData "Rents by Unit Type".
+   * Never copy market-wide Unit Type Metrics DOM into this field.
+   */
+  daysOnMarket: number | null;
   isSubject: boolean;
   unitTypes: HelloDataUnitTypeObservation[];
   pageRef: string | null;

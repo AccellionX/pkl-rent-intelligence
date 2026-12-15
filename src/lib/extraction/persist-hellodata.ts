@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/domain/database.types";
 import { detectRentConflict } from "./conflicts";
 import { sha256Hex } from "./hash";
+import { backfillApprovedHelloDataDaysOnMarket } from "./backfill-hellodata-dom";
 import { parseHelloDataPdfBuffer } from "./hellodata-pdf";
 import { applyExtractedSubjectIdentity } from "./apply-subject-identity";
 import { HELLODATA_PARSER_VERSION } from "./hellodata-types";
@@ -37,6 +38,11 @@ export async function persistHelloDataParse(opts: {
   };
   conflictCount: number;
   storagePath: string;
+  daysOnMarketBackfill: {
+    updated: number;
+    skippedHasDom: number;
+    unmatched: number;
+  };
 }> {
   const contentSha = sha256Hex(opts.bytes);
   const safeName = sanitizeStorageFilename(opts.filename);
@@ -342,11 +348,20 @@ export async function persistHelloDataParse(opts: {
     },
   });
 
+  // Safe DOM backfill for previously approved HelloData comps that lost listing DOM.
+  const daysOnMarketBackfill = await backfillApprovedHelloDataDaysOnMarket({
+    supabase: opts.supabase,
+    organizationId: opts.organizationId,
+    propertyId: opts.propertyId,
+    buildings: parse.buildings,
+  });
+
   return {
     documentId: document.id,
     extractionCount: extractionRows.length,
     matchSummary,
     conflictCount,
     storagePath,
+    daysOnMarketBackfill,
   };
 }

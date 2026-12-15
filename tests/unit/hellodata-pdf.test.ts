@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseHelloDataPdfText } from "@/lib/extraction/hellodata-pdf";
+import {
+  extractRentsByUnitTypeRows,
+  parseHelloDataPdfText,
+} from "@/lib/extraction/hellodata-pdf";
 
 const fixture = readFileSync(
   resolve(__dirname, "../fixtures/hellodata/synthetic-rent-comps.txt"),
@@ -39,6 +42,27 @@ describe("HelloData PDF text parser", () => {
     const oneBrMarket = parsed.marketMetrics.find((m) => m.beds === 1);
     expect(oneBrMarket?.daysOnMarket).toBe(48);
     expect(oneBrMarket?.scope).toBe("market_trailing_1_month");
+  });
+
+  it("attaches building-level Days on Market from Rents by Unit Type (not market DOM)", () => {
+    const rows = extractRentsByUnitTypeRows(fixture);
+    expect(rows.find((r) => /Kettle Point/i.test(r.name))?.daysOnMarket).toBe(83);
+    expect(rows.find((r) => /Harbor View/i.test(r.name))?.daysOnMarket).toBe(25);
+
+    const parsed = parseHelloDataPdfText(fixture);
+    const kettle = parsed.comparableBuildings.find((b) => /Kettle Point/i.test(b.name));
+    const harbor = parsed.comparableBuildings.find((b) =>
+      /Harbor View Apartments/i.test(b.name),
+    );
+    const subject = parsed.buildings.find((b) => b.isSubject);
+
+    expect(kettle?.daysOnMarket).toBe(83);
+    expect(harbor?.daysOnMarket).toBe(25);
+    expect(subject?.daysOnMarket).toBe(80);
+
+    // Market-wide 1BR DOM stays separate and must not overwrite building DOM.
+    expect(parsed.marketMetrics.find((m) => m.beds === 1)?.daysOnMarket).toBe(48);
+    expect(kettle?.daysOnMarket).not.toBe(48);
   });
 
   it("never treats subject as a comparable building", () => {

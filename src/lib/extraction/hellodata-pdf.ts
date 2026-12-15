@@ -433,6 +433,8 @@ function parseRentCompBuildings(
       communityAmenities: amenityScan.communityAmenities,
       unitAmenities: amenityScan.unitAmenities,
       websiteUrl: extractWebsiteFromBlock(part),
+      // Filled later from "Rents by Unit Type" — never from market Unit Type Metrics.
+      daysOnMarket: null,
       isSubject,
       unitTypes,
       pageRef: "Rent Comps",
@@ -452,41 +454,59 @@ function parseRentCompBuildings(
   return buildings;
 }
 
-/**
- * Fallback: property rows from "Rents by Unit Type" when card rents are sparse.
- * These rows are often portfolio-level (not always bedroom-specific) — flagged as such.
- */
-function extractRentsByUnitTypeRows(text: string): Array<{
+export type HelloDataRentsByUnitTypeRow = {
   name: string;
+  leasedCount: number | null;
+  activeCount: number | null;
   daysOnMarket: number | null;
   avgSqft: number | null;
   avgRent: number | null;
   avgPsf: number | null;
   available: boolean;
   rawLine: string;
-}> {
-  const start = text.indexOf("Rents by Unit Type");
-  if (start < 0) return [];
-  const section = text.slice(start, start + 4000);
-  const rows: Array<{
-    name: string;
-    daysOnMarket: number | null;
-    avgSqft: number | null;
-    avgRent: number | null;
-    avgPsf: number | null;
-    available: boolean;
-    rawLine: string;
-  }> = [];
+};
 
+/** Normalize building titles for matching Rent Comps cards ↔ Rents by Unit Type rows. */
+export function normalizeHelloDataBuildingNameKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\s*\(\d+(?:\.\d+)?\s*mi\)\s*$/i, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Building rows from HelloData "Rents by Unit Type".
+ * Column order: # Leased, # Active, Days on Mkt, Min SF, Avg SF, Max SF,
+ * Min Rent, Avg Rent, Max Rent, Avg PSF, …
+ * Days on Mkt here is building-level (report-scoped), not market-wide Unit Type Metrics DOM.
+ */
+export function extractRentsByUnitTypeRows(text: string): HelloDataRentsByUnitTypeRow[] {
+  const start = text.search(/\nRents by Unit Type\n|^Rents by Unit Type\n/i);
+  if (start < 0) {
+    const fallback = text.indexOf("Rents by Unit Type");
+    if (fallback < 0) return [];
+    return extractRentsByUnitTypeRowsFromSection(text.slice(fallback, fallback + 5000));
+  }
+  return extractRentsByUnitTypeRowsFromSection(text.slice(start, start + 5000));
+}
+
+function extractRentsByUnitTypeRowsFromSection(section: string): HelloDataRentsByUnitTypeRow[] {
+  const rows: HelloDataRentsByUnitTypeRow[] = [];
+
+  // Name + Leased + Active + Days on Mkt + Min/Avg/Max SF + Min/Avg/Max Rent + Avg PSF
   const lineRe =
-    /^([A-Za-z0-9][^\n]{1,60}?)\s+(\d+)\s+(\d+)\s+(\d+)\s+([0-9,]+)\s+([0-9,]+)\s+([0-9,]+)\s+\$([0-9,]+)\s+\$([0-9,]+)\s+\$([0-9,]+)\s+\$([0-9.]+)/gm;
+    /^([A-Za-z0-9][^\n]{1,80}?)\s+(\d+)\s+(\d+)\s+(\d+)\s+([0-9,]+)\s+([0-9,]+)\s+([0-9,]+)\s+\$([0-9,]+)\s+\$([0-9,]+)\s+\$([0-9,]+)\s+\$([0-9.]+)/gm;
   let match: RegExpExecArray | null;
   while ((match = lineRe.exec(section)) !== null) {
     const name = match[1]!.trim();
-    if (/Comp Average|Track rent|# Leased/i.test(name)) continue;
+    if (/Comp Average|Track rent|# Leased|Days on Mkt/i.test(name)) continue;
     rows.push({
       name,
-      daysOnMarket: parseNumber(match[3]),
+      leasedCount: parseNumber(match[2]),
+      activeCount: parseNumber(match[3]),
+      daysOnMarket: parseNumber(match[4]),
       avgSqft: parseNumber(match[6]),
       avgRent: parseCurrency(match[9]),
       avgPsf: parseNumber(match[11]),
@@ -496,12 +516,14 @@ function extractRentsByUnitTypeRows(text: string): Array<{
   }
 
   // Unavailable rows: "Name 0 0 --"
-  const blankRe = /^([A-Za-z0-9][^\n]{1,60}?)\s+0\s+0\s+--\s*$/gm;
+  const blankRe = /^([A-Za-z0-9][^\n]{1,80}?)\s+0\s+0\s+--\s*$/gm;
   while ((match = blankRe.exec(section)) !== null) {
     const name = match[1]!.trim();
     if (/Comp Average/i.test(name)) continue;
     rows.push({
       name,
+      leasedCount: 0,
+      activeCount: 0,
       daysOnMarket: null,
       avgSqft: null,
       avgRent: null,
@@ -512,6 +534,48 @@ function extractRentsByUnitTypeRows(text: string): Array<{
   }
 
   return rows;
+}
+
+/**
+ * Attach building-level Days on Market from "Rents by Unit Type" onto Rent Comps cards.
+ * Does not invent values and never uses market-wide Unit Type Metrics DOM.
+ */
+export function applyHelloDataBuildingDaysOnMarket(
+  buildings: HelloDataCompBuilding[],
+  rentsRows: HelloDataRentsByUnitTypeRow[],
+): { matched: number; unmatchedRowNames: string[] } {
+  if (!buildings.length || !rentsRows.length) {
+    return { matched: 0, unmatchedRowNames: rentsRows.map((r) => r.name) };
+  }
+
+  const byKey = new Map<string, HelloDataRentsByUnitTypeRow>();
+  for (const row of rentsRows) {
+    byKey.set(normalizeHelloDataBuildingNameKey(row.name), row);
+  }
+
+  let matched = 0;
+  const used = new Set<string>();
+  for (const building of buildings) {
+    const key = normalizeHelloDataBuildingNameKey(building.name);
+    let row = byKey.get(key) ?? null;
+    if (!row) {
+      row =
+        [...byKey.entries()].find(([rowKey]) => {
+          if (rowKey.length < 6 || key.length < 6) return false;
+          return rowKey.includes(key) || key.includes(rowKey);
+        })?.[1] ?? null;
+    }
+    if (!row || row.daysOnMarket == null) continue;
+    building.daysOnMarket = row.daysOnMarket;
+    used.add(normalizeHelloDataBuildingNameKey(row.name));
+    matched += 1;
+  }
+
+  const unmatchedRowNames = rentsRows
+    .filter((r) => !used.has(normalizeHelloDataBuildingNameKey(r.name)))
+    .map((r) => r.name);
+
+  return { matched, unmatchedRowNames };
 }
 
 export function parseHelloDataPdfText(text: string): HelloDataParseResult {
@@ -540,11 +604,19 @@ export function parseHelloDataPdfText(text: string): HelloDataParseResult {
   const rentsByUnitType = extractRentsByUnitTypeRows(text);
 
   if (rentsByUnitType.length) {
+    const domMerge = applyHelloDataBuildingDaysOnMarket(buildings, rentsByUnitType);
     warnings.push({
       code: "parse_partial",
       message:
-        "Rents by Unit Type rows captured for audit; bedroom semantics may be report-filter-scoped — prefer Rent Comps card unit lines for unit-type rents",
+        "Rents by Unit Type rows used for building-level Days on Market only; bedroom rents still come from Rent Comps cards",
     });
+    if (domMerge.matched === 0) {
+      warnings.push({
+        code: "parse_partial",
+        message:
+          "HelloData Rents by Unit Type Days on Market rows were found but could not be matched to Rent Comps buildings",
+      });
+    }
   }
 
   if (!buildings.length) {

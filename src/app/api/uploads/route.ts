@@ -205,6 +205,7 @@ async function processValidatedUpload(opts: {
             matchSummary: result.matchSummary,
             conflictCount: result.conflictCount,
             storagePath: result.storagePath,
+            daysOnMarketBackfill: result.daysOnMarketBackfill,
           },
         });
     }
