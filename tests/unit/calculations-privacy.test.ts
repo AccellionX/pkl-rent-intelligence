@@ -60,4 +60,23 @@ describe("calculation stubs and privacy guards", () => {
     };
     expect(scanClientReportPayload(withPhotos).ok).toBe(true);
   });
+
+  it("does not treat comparable map SVG coordinates as phone numbers", () => {
+    const withMap = {
+      comparableMap: {
+        svg: '<?xml version="1.0"?><svg width="720" height="420"><circle cx="401" cy="555" r="7"/><text>401-555-0100</text></svg>',
+        width: 720,
+        height: 420,
+        unmapped: [],
+      },
+    };
+    // Coordinates in SVG path are ignored; narrative-style phones outside SVG still flag.
+    expect(scanClientReportPayload(withMap).ok).toBe(true);
+    expect(
+      scanClientReportPayload({
+        notes: "Call 401-555-0100",
+      }).ok,
+    ).toBe(false);
+  });
 });
+
