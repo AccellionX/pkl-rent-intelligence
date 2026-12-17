@@ -25,8 +25,9 @@ function uniqueLabels(items: string[]): string[] {
  *
  * Safe rules:
  * - Only source_type = hellodata
- * - Only when community_amenities AND unit_amenities are both empty
- *   (never overwrite staff-edited or previously populated amenities)
+ * - Skip when substantive amenities already exist (staff or source)
+ * - Synthetic "... community" management tags alone do not block enrichment
+ * - Merges matrix values without removing existing labels
  * - Never changes rent, status, match_tier, DOM, or finalized snapshots
  */
 export async function backfillApprovedHelloDataAmenities(opts: {
@@ -76,12 +77,19 @@ export async function backfillApprovedHelloDataAmenities(opts: {
 
   for (const unit of units) {
     const existingCommunity = Array.isArray(unit.community_amenities)
-      ? unit.community_amenities.filter(Boolean)
+      ? unit.community_amenities.map((s) => String(s).trim()).filter(Boolean)
       : [];
     const existingUnit = Array.isArray(unit.unit_amenities)
-      ? unit.unit_amenities.filter(Boolean)
+      ? unit.unit_amenities.map((s) => String(s).trim()).filter(Boolean)
       : [];
-    if (existingCommunity.length > 0 || existingUnit.length > 0) {
+
+    // Synthetic review tags like "Acme community" should not block matrix enrichment.
+    const substantiveCommunity = existingCommunity.filter(
+      (label) => !/\bcommunity$/i.test(label),
+    );
+    const hasSubstantiveAmenities =
+      substantiveCommunity.length > 0 || existingUnit.length > 0;
+    if (hasSubstantiveAmenities) {
       skippedHasAmenities += 1;
       continue;
     }
@@ -103,9 +111,18 @@ export async function backfillApprovedHelloDataAmenities(opts: {
       continue;
     }
 
-    const communityAmenities = uniqueLabels(building.communityAmenities);
-    const unitAmenities = uniqueLabels(building.unitAmenities);
-    if (!communityAmenities.length && !unitAmenities.length) {
+    const communityAmenities = uniqueLabels([
+      ...existingCommunity,
+      ...building.communityAmenities,
+    ]);
+    const unitAmenities = uniqueLabels([
+      ...existingUnit,
+      ...building.unitAmenities,
+    ]);
+    if (
+      communityAmenities.length === existingCommunity.length &&
+      unitAmenities.length === existingUnit.length
+    ) {
       unmatched += 1;
       continue;
     }

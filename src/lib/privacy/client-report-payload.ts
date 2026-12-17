@@ -30,7 +30,7 @@ export interface PiiScanResult {
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-/** Storage object keys / signed URLs often contain digit runs that trip PHONE_RE. */
+/** Storage object keys / signed URLs / map SVG often contain digit runs that trip PHONE_RE. */
 function isStorageOrAssetPath(path: string, value: string): boolean {
   if (
     /\.(storagePath|photoPaths|signedUrl|storage_path)$/i.test(path) ||
@@ -38,10 +38,18 @@ function isStorageOrAssetPath(path: string, value: string): boolean {
   ) {
     return true;
   }
+  // Static comparable map SVG embeds coordinates and hex colors — not prospect phones.
+  if (/\.comparableMap\.svg$/i.test(path) || /comparableMap\.svg$/i.test(path)) {
+    return true;
+  }
   if (value.includes("/properties/") && /\/(manual|reuse|mls)\//.test(value)) {
     return true;
   }
   if (/^https?:\/\//i.test(value) && /\/storage\/v1\/object\/sign\//i.test(value)) {
+    return true;
+  }
+  // Inline SVG / data-URL map assets
+  if (/^<\?xml[\s\S]*<svg/i.test(value) || /^data:image\/svg\+xml/i.test(value)) {
     return true;
   }
   return false;
