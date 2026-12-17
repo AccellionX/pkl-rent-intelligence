@@ -3,6 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { google } from "googleapis";
 import { Readable } from "node:stream";
+import { createGoogleOAuth2Client } from "@/lib/google/oauth";
 import {
   assertGoogleDriveConfigured,
   getGoogleDriveConfig,
@@ -34,10 +35,6 @@ function roleAtLeast(current: string | null | undefined, needed: GoogleDriveShar
 
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 const PDF_MIME = "application/pdf";
-const DRIVE_SCOPES = (
-  process.env.GOOGLE_DRIVE_SCOPES?.trim() ||
-  "https://www.googleapis.com/auth/drive.file"
-).split(/[\s,]+/).filter(Boolean);
 
 function mapFolder(data: {
   id?: string | null;
@@ -80,12 +77,8 @@ function mapFile(data: {
 }
 
 export function createGoogleDriveClient(): GoogleDrivePort {
-  const config = assertGoogleDriveConfigured();
-  const oauth2 = new google.auth.OAuth2(config.clientId!, config.clientSecret!);
-  oauth2.setCredentials({
-    refresh_token: config.refreshToken!,
-    scope: DRIVE_SCOPES.join(" "),
-  });
+  assertGoogleDriveConfigured();
+  const { oauth2 } = createGoogleOAuth2Client();
   const drive = google.drive({ version: "v3", auth: oauth2 });
 
   return {

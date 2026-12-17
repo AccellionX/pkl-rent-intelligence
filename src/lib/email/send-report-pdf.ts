@@ -1,12 +1,19 @@
 /**
- * Email a stored final PDF. Delivery is reported only after the provider accepts it.
- * When outbound email is not configured, the attempt is logged as failed and
- * returned as blocked — never as sent.
+ * Email a stored final PDF via Gmail API (connected Workspace account).
+ * Delivery is reported only after Gmail accepts the message.
+ * When Gmail send is not authorized, the attempt is logged as failed/blocked —
+ * never as sent.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { validationError } from "@/lib/api/errors";
+import {
+  GMAIL_API_DISABLED_MESSAGE,
+  GMAIL_RECONNECT_MESSAGE,
+  sendPdfViaGmail,
+} from "@/lib/google/gmail-send";
+import { getGoogleOAuthConfig } from "@/lib/google/oauth";
 import type { CanonicalReportPayload } from "@/lib/reports/types";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -89,13 +96,6 @@ function attachmentFilename(payload: CanonicalReportPayload | null, version: num
   return `${base || `Pricing-report-v${version}`}.pdf`;
 }
 
-function emailConfigured(): { from: string; apiKey: string } | null {
-  const apiKey = process.env.RESEND_API_KEY?.trim() ?? "";
-  const from = process.env.EMAIL_FROM?.trim() ?? "";
-  if (!apiKey || !from) return null;
-  return { apiKey, from };
-}
-
 async function updateSend(
   supabase: SupabaseClient,
   organizationId: string,
@@ -150,12 +150,18 @@ export async function sendReportPdfEmail(opts: {
   }
   const bucket = snapshot.generated_file_bucket || "generated-reports";
   if (bucket !== "generated-reports") {
-    throw validationError("The stored PDF could not be attached. Finalize the report again, then retry.");
+    throw validationError(
+      "The stored PDF could not be attached. Finalize the report again, then retry.",
+    );
   }
 
-  const downloaded = await opts.supabase.storage.from(bucket).download(snapshot.generated_file_path);
+  const downloaded = await opts.supabase.storage
+    .from(bucket)
+    .download(snapshot.generated_file_path);
   if (downloaded.error || !downloaded.data) {
-    throw validationError("The stored PDF could not be loaded. Finalize the report again, then retry.");
+    throw validationError(
+      "The stored PDF could not be loaded. Finalize the report again, then retry.",
+    );
   }
   const bytes = new Uint8Array(await downloaded.data.arrayBuffer());
   if (bytes.byteLength === 0) {
@@ -196,7 +202,11 @@ export async function sendReportPdfEmail(opts: {
 
   const sendId = inserted.data.id;
 
-  const fail = async (message: string, provider: string | null): Promise<ReportEmailSendResult> => {
+  const fail = async (
+    message: string,
+    provider: string | null,
+    status: "failed" | "blocked" = "failed",
+  ): Promise<ReportEmailSendResult> => {
     await updateSend(opts.supabase, opts.organizationId, sendId, {
       status: "failed",
       provider,
@@ -205,7 +215,7 @@ export async function sendReportPdfEmail(opts: {
       sent_at: null,
     });
     return {
-      status: provider === "unconfigured" ? "blocked" : "failed",
+      status,
       delivered: false,
       message,
       sendId,
@@ -213,70 +223,52 @@ export async function sendReportPdfEmail(opts: {
     };
   };
 
-  const config = emailConfigured();
-  if (!config) return fail(EMAIL_NOT_CONFIGURED_MESSAGE, "unconfigured");
+  const oauth = getGoogleOAuthConfig();
+  if (!oauth.configured) {
+    return fail(EMAIL_NOT_CONFIGURED_MESSAGE, "unconfigured", "blocked");
+  }
 
   if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
     return fail(
       "This report is too large to email. Download the PDF and send it from your own mailbox.",
-      "resend",
+      "gmail",
     );
   }
 
-  try {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: config.from,
-        to: input.to,
-        subject: input.subject,
-        text: input.message,
-        attachments: [
-          {
-            filename,
-            content: Buffer.from(bytes).toString("base64"),
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
+  const gmailResult = await sendPdfViaGmail({
+    to: input.to,
+    subject: input.subject,
+    textBody: input.message,
+    filename,
+    pdfBytes: bytes,
+  });
 
-    if (!response.ok) {
-      console.error("[email] provider declined the message", response.status);
-      return fail(EMAIL_SEND_FAILED_MESSAGE, "resend");
+  if (!gmailResult.ok) {
+    if (gmailResult.code === "unconfigured") {
+      return fail(EMAIL_NOT_CONFIGURED_MESSAGE, "unconfigured", "blocked");
     }
-
-    const body = (await response.json().catch(() => null)) as { id?: unknown } | null;
-    const providerMessageId = typeof body?.id === "string" ? body.id.slice(0, 200) : "";
-    if (!providerMessageId) {
-      console.error("[email] provider response did not confirm acceptance");
-      return fail(EMAIL_SEND_FAILED_MESSAGE, "resend");
+    if (gmailResult.code === "reconnect_required") {
+      return fail(GMAIL_RECONNECT_MESSAGE, "gmail", "blocked");
     }
-
-    await updateSend(opts.supabase, opts.organizationId, sendId, {
-      status: "sent",
-      provider: "resend",
-      provider_message_id: providerMessageId,
-      error_message: null,
-      sent_at: new Date().toISOString(),
-    });
-
-    return {
-      status: "sent",
-      delivered: true,
-      message: "Report emailed.",
-      sendId,
-      providerMessageId,
-    };
-  } catch (error) {
-    console.error(
-      "[email] send failed",
-      error instanceof Error ? error.name : "error",
-    );
-    return fail(EMAIL_SEND_FAILED_MESSAGE, "resend");
+    if (gmailResult.code === "api_disabled") {
+      return fail(GMAIL_API_DISABLED_MESSAGE, "gmail", "blocked");
+    }
+    return fail(EMAIL_SEND_FAILED_MESSAGE, "gmail");
   }
+
+  await updateSend(opts.supabase, opts.organizationId, sendId, {
+    status: "sent",
+    provider: "gmail",
+    provider_message_id: gmailResult.providerMessageId,
+    error_message: null,
+    sent_at: new Date().toISOString(),
+  });
+
+  return {
+    status: "sent",
+    delivered: true,
+    message: "Report emailed.",
+    sendId,
+    providerMessageId: gmailResult.providerMessageId,
+  };
 }

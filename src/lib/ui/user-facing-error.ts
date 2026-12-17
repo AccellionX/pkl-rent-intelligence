@@ -25,7 +25,7 @@ const TECHNICAL_PATTERNS: Array<{ re: RegExp; message: string }> = [
     message: "Distance calculation is currently unavailable.",
   },
   {
-    re: /RESEND|EMAIL_FROM|api\.resend\.com|email delivery is not set up/i,
+    re: /RESEND|EMAIL_FROM|api\.resend\.com|email delivery is not set up|gmail\.send|Gmail is not enabled|Google email access needs to be reconnected/i,
     message:
       "Email delivery is not set up for this workspace. Download the PDF and send it from your own mailbox.",
   },

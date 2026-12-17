@@ -1550,7 +1550,8 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                     <DialogHeader>
                       <DialogTitle>Email report</DialogTitle>
                       <DialogDescription>
-                        Sends the stored PDF. Delivery is confirmed only after the message is accepted.
+                        Sends the stored PDF from the connected workspace mailbox
+                        (dev@pklmanagement.com). Delivery is confirmed only after the message is accepted.
                       </DialogDescription>
                     </DialogHeader>
                     <div className="space-y-3">
