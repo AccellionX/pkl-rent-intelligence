@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, Building2, Download } from "lucide-react";
+import { AlertCircle, Building2, Download, FileText, Mail } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { GuidedReportChrome } from "@/components/buildings/guided-report-chrome";
@@ -11,9 +11,18 @@ import { GuidedStepNav } from "@/components/buildings/guided-step-nav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { usePendingAction } from "@/hooks/use-pending-action";
 import {
@@ -117,6 +126,32 @@ type DriveStatus = {
   inputsChangedSinceBackup?: boolean;
 };
 
+function filenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1]);
+    } catch {
+      /* use the plain filename */
+    }
+  }
+  const plain = /filename="([^"]+)"/i.exec(header);
+  return plain?.[1] || fallback;
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 function downloadBase64Pdf(base64: string, filename: string) {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const blob = new Blob([bytes], { type: "application/pdf" });
@@ -198,6 +233,11 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
   const [driveSaving, setDriveSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailTo, setEmailTo] = useState("");
+  const [emailSubject, setEmailSubject] = useState("");
+  const [emailMessage, setEmailMessage] = useState("");
+  const [emailNotice, setEmailNotice] = useState<string | null>(null);
   const drivePollGen = useRef(0);
   const periodDefaults = suggestedReportingPeriod();
   const [createForm, setCreateForm] = useState({
@@ -704,6 +744,104 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
         toast.success("Download started");
       } catch (e) {
         const msg = toUserFacingError(e, "Could not download the report PDF");
+        setMessage(msg);
+        toast.error(msg);
+      }
+    });
+  }
+
+  async function downloadWord() {
+    if (!reportId) return;
+    await run(async () => {
+      setMessage(null);
+      try {
+        const res = await fetch(`/api/reports/${reportId}/docx`);
+        if (!res.ok) {
+          const json = await res.json().catch(() => null);
+          throw new Error(apiErrorMessage(json, "Could not download the Word report"));
+        }
+        const blob = await res.blob();
+        const filename = filenameFromDisposition(
+          res.headers.get("Content-Disposition"),
+          "Pricing-report.docx",
+        );
+        downloadBlob(blob, filename);
+        setMessage("Word download started.");
+        toast.success("Word download started");
+      } catch (e) {
+        const msg = toUserFacingError(e, "Could not download the Word report");
+        setMessage(msg);
+        toast.error(msg);
+      }
+    });
+  }
+
+  function openEmailDialog() {
+    const report = reports.find((item) => item.id === reportId);
+    setEmailTo("");
+    setEmailSubject(report?.title?.trim() || "Pricing report");
+    setEmailMessage(
+      "Please find the attached pricing report. Let us know if you have any questions.",
+    );
+    setEmailNotice(null);
+    setEmailOpen(true);
+  }
+
+  async function sendReportEmail() {
+    if (!reportId) return;
+    const recipients = emailTo
+      .split(/[,;\n]+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (!recipients.length) {
+      const msg = "Enter at least one email address.";
+      setEmailNotice(msg);
+      toast.error(msg);
+      return;
+    }
+    if (!emailSubject.trim() || !emailMessage.trim()) {
+      const msg = "Enter a subject and a message.";
+      setEmailNotice(msg);
+      toast.error(msg);
+      return;
+    }
+    await run(async () => {
+      setEmailNotice(null);
+      try {
+        const res = await fetch(`/api/reports/${reportId}/email`, {
+          method: "POST",
+          headers: idempotentHeaders(newIdempotencyKey(), {
+            "Content-Type": "application/json",
+          }),
+          body: JSON.stringify({
+            to: recipients,
+            subject: emailSubject.trim(),
+            message: emailMessage.trim(),
+          }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.ok) {
+          throw new Error(apiErrorMessage(json, "Could not email the report"));
+        }
+        const delivered = json.data?.delivered === true && json.data?.status === "sent";
+        const notice =
+          typeof json.data?.message === "string" && json.data.message.trim()
+            ? json.data.message.trim()
+            : delivered
+              ? "Report emailed."
+              : "The report email was not sent.";
+        setEmailNotice(notice);
+        setMessage(notice);
+        if (delivered) {
+          toast.success("Report emailed.");
+          setEmailOpen(false);
+          return;
+        }
+        if (json.data?.status === "blocked") toast.message(notice);
+        else toast.error(notice);
+      } catch (e) {
+        const msg = toUserFacingError(e, "Could not email the report");
+        setEmailNotice(msg);
         setMessage(msg);
         toast.error(msg);
       }
@@ -1345,6 +1483,28 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                       Download latest PDF
                     </Button>
                   ) : null}
+                  {ui.showDownloadLatest ? (
+                    <Button
+                      variant="outline"
+                      onClick={() => void downloadWord()}
+                      pending={pending}
+                      disabled={!reportId}
+                    >
+                      <FileText className="h-4 w-4" />
+                      Download Word
+                    </Button>
+                  ) : null}
+                  {ui.showDownloadLatest ? (
+                    <Button
+                      variant="outline"
+                      onClick={openEmailDialog}
+                      pending={pending}
+                      disabled={!reportId}
+                    >
+                      <Mail className="h-4 w-4" />
+                      Email Report
+                    </Button>
+                  ) : null}
                   {ui.showRetryDrive ? (
                     <Button
                       variant="outline"
@@ -1385,6 +1545,64 @@ function LivePdfReportsInner({ propertyId }: { propertyId: string }) {
                     {message}
                   </p>
                 ) : null}
+                <Dialog open={emailOpen} onOpenChange={setEmailOpen}>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>Email report</DialogTitle>
+                      <DialogDescription>
+                        Sends the stored PDF. Delivery is confirmed only after the message is accepted.
+                      </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-3">
+                      <div className="space-y-1">
+                        <Label htmlFor="email-to">To</Label>
+                        <Input
+                          id="email-to"
+                          value={emailTo}
+                          onChange={(e) => setEmailTo(e.target.value)}
+                          placeholder="name@company.com, another@company.com"
+                          autoComplete="off"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="email-subject">Subject</Label>
+                        <Input
+                          id="email-subject"
+                          value={emailSubject}
+                          onChange={(e) => setEmailSubject(e.target.value)}
+                          maxLength={200}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="email-message">Message</Label>
+                        <Textarea
+                          id="email-message"
+                          value={emailMessage}
+                          onChange={(e) => setEmailMessage(e.target.value)}
+                          rows={5}
+                          maxLength={8000}
+                        />
+                      </div>
+                      {emailNotice ? (
+                        <p className="text-sm text-ink-muted" role="status">
+                          {emailNotice}
+                        </p>
+                      ) : null}
+                    </div>
+                    <DialogFooter>
+                      <Button
+                        variant="outline"
+                        onClick={() => setEmailOpen(false)}
+                        disabled={pending}
+                      >
+                        Cancel
+                      </Button>
+                      <Button variant="gold" pending={pending} onClick={() => void sendReportEmail()}>
+                        Send
+                      </Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
                 {drive?.driveBackupError && ui.showRetryDrive ? (
                   <p className="text-sm text-rose-800" role="status">
                     {toUserFacingError(

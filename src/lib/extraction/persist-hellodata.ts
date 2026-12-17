@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/domain/database.types";
 import { detectRentConflict } from "./conflicts";
 import { sha256Hex } from "./hash";
+import { backfillApprovedHelloDataAmenities } from "./backfill-hellodata-amenities";
 import { backfillApprovedHelloDataDaysOnMarket } from "./backfill-hellodata-dom";
 import { parseHelloDataPdfBuffer } from "./hellodata-pdf";
 import { applyExtractedSubjectIdentity } from "./apply-subject-identity";
@@ -41,6 +42,11 @@ export async function persistHelloDataParse(opts: {
   daysOnMarketBackfill: {
     updated: number;
     skippedHasDom: number;
+    unmatched: number;
+  };
+  amenitiesBackfill: {
+    updated: number;
+    skippedHasAmenities: number;
     unmatched: number;
   };
 }> {
@@ -356,6 +362,14 @@ export async function persistHelloDataParse(opts: {
     buildings: parse.buildings,
   });
 
+  // Safe amenity backfill when approved HelloData comps have empty amenity arrays.
+  const amenitiesBackfill = await backfillApprovedHelloDataAmenities({
+    supabase: opts.supabase,
+    organizationId: opts.organizationId,
+    propertyId: opts.propertyId,
+    buildings: parse.buildings,
+  });
+
   return {
     documentId: document.id,
     extractionCount: extractionRows.length,
@@ -363,5 +377,6 @@ export async function persistHelloDataParse(opts: {
     conflictCount,
     storagePath,
     daysOnMarketBackfill,
+    amenitiesBackfill,
   };
 }

@@ -247,6 +247,23 @@ export async function POST(request: Request, context: RouteContext) {
           );
         }
 
+        try {
+          const {
+            applyResolvedMapToPayload,
+            resolveComparableMapForPayload,
+          } = await import("@/lib/maps/resolve-report-map");
+          const map = await resolveComparableMapForPayload({
+            supabase: photoClient,
+            payload,
+          });
+          applyResolvedMapToPayload(payload, map);
+        } catch (mapError) {
+          console.error(
+            "[finalize] comparable map skipped",
+            mapError instanceof Error ? mapError.name : "error",
+          );
+        }
+
         const rendered = await renderCanonicalReportPdf({
           payload,
           mode: "final",

@@ -117,6 +117,20 @@ export async function GET(request: Request, context: RouteContext) {
         typeof nv.daysOnMarket === "number" ? nv.daysOnMarket : null;
       const isBlankRow =
         nv.isBlankRow === true || nv.includeAsCompCandidate === false;
+      const communityAmenities = Array.isArray(
+        (nv as { communityAmenities?: unknown }).communityAmenities,
+      )
+        ? ((nv as { communityAmenities: unknown[] }).communityAmenities
+            .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+            .map((v) => v.trim()))
+        : [];
+      const unitAmenities = Array.isArray(
+        (nv as { unitAmenities?: unknown }).unitAmenities,
+      )
+        ? ((nv as { unitAmenities: unknown[] }).unitAmenities
+            .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+            .map((v) => v.trim()))
+        : [];
       return {
         id: String(e.id),
         kind: "extraction" as const,
@@ -141,6 +155,8 @@ export async function GET(request: Request, context: RouteContext) {
           typeof nv.distanceMiles === "number" ? nv.distanceMiles : null,
         mlsNumber: nv.mlsNumber ?? null,
         websiteUrl,
+        communityAmenities,
+        unitAmenities,
       };
     };
 

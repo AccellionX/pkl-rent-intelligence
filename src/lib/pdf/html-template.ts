@@ -691,6 +691,23 @@ ${draftBanner}
   ${context.length ? `<h3>Context only</h3>${context.map(renderCompCard).join("")}` : ""}
   ${!payload.comparables.approvedIncluded.length ? "<p>No approved comparable cards.</p>" : ""}
 
+  <h2>Comparable property map</h2>
+  ${
+    payload.comparableMap?.svg
+      ? `<div class="map-panel avoid-break">${payload.comparableMap.svg}${
+          payload.comparableMap.unmapped.filter((u) => u.kind === "comparable").length
+            ? `<ul class="map-unmapped">${payload.comparableMap.unmapped
+                .filter((u) => u.kind === "comparable")
+                .map(
+                  (u) =>
+                    `<li>${escapeHtml(u.label)}: ${escapeHtml(u.reason)}</li>`,
+                )
+                .join("")}</ul>`
+            : ""
+        }</div>`
+      : `<p class="note">Comparable map is generated when verified coordinates are available for the subject and approved comparables.</p>`
+  }
+
   <h2>Reviewed and excluded</h2>
   <ul>${excluded.join("") || "<li>None listed</li>"}</ul>
 

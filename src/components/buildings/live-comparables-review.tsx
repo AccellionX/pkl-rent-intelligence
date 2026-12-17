@@ -41,6 +41,8 @@ type PendingCandidate = {
   distanceMiles: number | null;
   mlsNumber: string | null;
   websiteUrl: string | null;
+  communityAmenities?: string[];
+  unitAmenities?: string[];
 };
 
 type MarketMetric = {
@@ -681,6 +683,30 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
                       </a>
                     </p>
                   ) : null}
+                  {(c.communityAmenities?.length || c.unitAmenities?.length) ? (
+                    <div className="grid gap-1 text-xs text-ink-muted sm:grid-cols-2">
+                      <div>
+                        <span className="font-medium text-navy">Building / community</span>
+                        <p>
+                          {c.communityAmenities?.length
+                            ? c.communityAmenities.join(" · ")
+                            : "Not listed in source"}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="font-medium text-navy">In-unit</span>
+                        <p>
+                          {c.unitAmenities?.length
+                            ? c.unitAmenities.join(" · ")
+                            : "Not listed in source"}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-ink-muted">
+                      Additional amenities not available in supplied sources.
+                    </p>
+                  )}
                   <label className="flex items-center gap-2 text-xs text-ink-muted">
                     Match strength
                     <select

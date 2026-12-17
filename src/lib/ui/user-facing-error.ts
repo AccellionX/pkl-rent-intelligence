@@ -25,6 +25,16 @@ const TECHNICAL_PATTERNS: Array<{ re: RegExp; message: string }> = [
     message: "Distance calculation is currently unavailable.",
   },
   {
+    re: /RESEND|EMAIL_FROM|api\.resend\.com|email delivery is not set up/i,
+    message:
+      "Email delivery is not set up for this workspace. Download the PDF and send it from your own mailbox.",
+  },
+  {
+    re: /report_email_sends|could not record send/i,
+    message:
+      "This report could not be emailed right now. Download the PDF and send it from your own mailbox.",
+  },
+  {
     re: /storage bucket|storage upload|generated-reports|source-documents|Failed to upload|upload failed/i,
     message: "Unable to upload your file. Please try again.",
   },
@@ -221,6 +231,9 @@ const FIELD_LABELS: Record<string, string> = {
   availableDate: "Available date",
   floor: "Floor",
   email: "Email",
+  to: "Recipients",
+  subject: "Subject",
+  message: "Message",
   password: "Password",
   matchTier: "Match strength",
   decision: "Review decision",

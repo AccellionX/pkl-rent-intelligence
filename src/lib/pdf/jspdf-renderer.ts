@@ -8,6 +8,7 @@ import { PDF_BRAND } from "./brand";
 import type { PdfMode } from "./finalization";
 import { money, num, psf } from "./format";
 import { getPklLogoDataUrl } from "./logo";
+import { drawComparableMapSection } from "./draw-comp-map";
 import {
   comparableAmenityPresentation,
   toursPresentation,
@@ -902,6 +903,12 @@ export function renderReportPdfWithJsPdf(opts: {
   renderTier("Strongest matches", byTier.strongest);
   renderTier("Moderate matches", byTier.moderate);
   renderTier("Context only", [...byTier.context, ...byTier.other]);
+
+  y = drawComparableMapSection(doc, payload, y, {
+    margin: MARGIN,
+    contentWidth: contentW,
+    ensureSpace: (yy, h) => ensureSpace(doc, yy, h),
+  });
 
   // Excluded
   y = ensureSpace(doc, y, 60);

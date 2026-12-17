@@ -49,6 +49,9 @@ export type AssembledComparable = {
   state: string;
   postalCode: string | null;
   distanceMiles: number | null;
+  /** Verified geocode when available — never fabricate. Optional on older snapshots. */
+  latitude?: number | null;
+  longitude?: number | null;
   matchTier: "strongest" | "moderate" | "context" | null;
   sourceType: string;
   rentMin: number | null;
@@ -123,6 +126,9 @@ export type CanonicalReportPayload = {
     city: string;
     state: string;
     postalCode: string;
+    /** Verified geocode when available — never fabricate. Optional on older snapshots. */
+    latitude?: number | null;
+    longitude?: number | null;
     yearBuilt: number | null;
     stories: number | null;
     unitCount: number | null;
@@ -146,6 +152,16 @@ export type CanonicalReportPayload = {
       } | null;
     }>;
   };
+  /**
+   * Static comparable map metadata for PDF/DOCX. Optional on older snapshots;
+   * renderers may rebuild from addresses + geocode when absent.
+   */
+  comparableMap?: {
+    svg: string;
+    width: number;
+    height: number;
+    unmapped: Array<{ id: string; label: string; kind: "subject" | "comparable"; reason: string }>;
+  } | null;
   unitType: {
     id: string;
     label: string;

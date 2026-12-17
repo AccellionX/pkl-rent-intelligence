@@ -1,6 +1,6 @@
 import type { ExtractionWarning, NormalizedAddressParts } from "./types";
 
-export const HELLODATA_PARSER_VERSION = "hellodata-v2";
+export const HELLODATA_PARSER_VERSION = "hellodata-v3-amenity-matrix";
 
 export interface HelloDataUnitTypeObservation {
   unitTypeLabel: string;

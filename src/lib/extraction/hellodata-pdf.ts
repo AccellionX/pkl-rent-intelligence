@@ -15,6 +15,10 @@ import { recoverPdfTextWithClaude } from "./pdf-claude-ocr";
 import { assessExtractedPdfText } from "./pdf-text-quality";
 import type { ExtractionWarning } from "./types";
 import { parseHelloDataAmenitiesFromBlock } from "./hellodata-amenities";
+import {
+  extractHelloDataAmenityMatricesFromPdf,
+  mergeAmenityMatrixIntoBuildings,
+} from "./hellodata-amenity-matrix";
 import { recoverBuildingFactsFromBlock } from "./building-facts";
 
 function bedsFromLabel(label: string): number | null {
@@ -725,12 +729,25 @@ export async function parseHelloDataPdfBuffer(opts: {
   }
 
   const parsed = parseHelloDataPdfText(joined);
+  let buildings = parsed.buildings;
+  try {
+    const amenityMatrix = await extractHelloDataAmenityMatricesFromPdf(opts.bytes);
+    buildings = mergeAmenityMatrixIntoBuildings(buildings, amenityMatrix);
+  } catch {
+    recoveryWarnings.push({
+      code: "parse_partial",
+      message: "Amenity comparison matrix could not be read from this HelloData PDF",
+    });
+  }
+  const comparableBuildings = buildings.filter((b) => !b.isSubject);
   const annotLinks = await extractPdfAnnotationUrls(pdf);
   const merged = extractListingUrlsFromText(
     [...parsed.documentListingLinks.all, ...annotLinks.all].join("\n"),
   );
   return {
     ...parsed,
+    buildings,
+    comparableBuildings,
     documentListingLinks: merged,
     warnings: [...recoveryWarnings, ...parsed.warnings],
   };

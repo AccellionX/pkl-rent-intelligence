@@ -320,7 +320,7 @@ export async function assembleReportPayload(
   const { data: unitData } = await supabase
     .from("comparable_unit_data")
     .select(
-      "*, comparable_properties(id, name, address_line1, city, state, postal_code, distance_miles, year_built, stories, total_units, mls_number, is_active, notes)",
+      "*, comparable_properties(id, name, address_line1, city, state, postal_code, distance_miles, latitude, longitude, year_built, stories, total_units, mls_number, is_active, notes)",
     )
     .eq("organization_id", report.organization_id)
     .eq("unit_type_id", report.unit_type_id);
@@ -383,6 +383,8 @@ export async function assembleReportPayload(
           state: string;
           postal_code: string | null;
           distance_miles: number | null;
+          latitude: number | null;
+          longitude: number | null;
           year_built: number | null;
           stories: number | null;
           total_units: number | null;
@@ -436,6 +438,8 @@ export async function assembleReportPayload(
       state: comp?.state ?? "",
       postalCode: comp?.postal_code ?? null,
       distanceMiles: comp?.distance_miles ?? null,
+      latitude: comp?.latitude ?? null,
+      longitude: comp?.longitude ?? null,
       matchTier: row.match_tier,
       sourceType: row.source_type,
       rentMin: row.rent_min != null ? Number(row.rent_min) : null,
@@ -739,6 +743,8 @@ export async function assembleReportPayload(
       city: property.city,
       state: property.state,
       postalCode: property.postal_code,
+      latitude: property.latitude ?? null,
+      longitude: property.longitude ?? null,
       // Prefer staff property setup; fill gaps from HelloData subject card when present.
       yearBuilt: property.year_built ?? helloSubjectBuilding?.yearBuilt ?? null,
       stories: property.stories ?? helloSubjectBuilding?.stories ?? null,
