@@ -529,11 +529,30 @@ function buildChildren(
     blocks.push(para(payload.propertyNotes.trim()));
   }
 
-  blocks.push(para("Amenities", { bold: true, color: NAVY, after: 40 }));
-  if (property.amenities.length) {
-    blocks.push(...property.amenities.map((item) => bullet(item)));
+  const communityAmenities = property.communityAmenities ?? [];
+  const unitAmenities = property.unitAmenities ?? [];
+  const hasCategorizedAmenities =
+    communityAmenities.length > 0 || unitAmenities.length > 0;
+  if (hasCategorizedAmenities) {
+    blocks.push(para("Building / community amenities", { bold: true, color: NAVY, after: 40 }));
+    if (communityAmenities.length) {
+      blocks.push(...communityAmenities.map((item) => bullet(item)));
+    } else {
+      blocks.push(para("None listed.", { italics: true, color: MUTED }));
+    }
+    blocks.push(para("In-unit amenities", { bold: true, color: NAVY, after: 40 }));
+    if (unitAmenities.length) {
+      blocks.push(...unitAmenities.map((item) => bullet(item)));
+    } else {
+      blocks.push(para("None listed.", { italics: true, color: MUTED }));
+    }
   } else {
-    blocks.push(para("No amenities recorded for the subject property.", { italics: true, color: MUTED }));
+    blocks.push(para("Amenities", { bold: true, color: NAVY, after: 40 }));
+    if (property.amenities.length) {
+      blocks.push(...property.amenities.map((item) => bullet(item)));
+    } else {
+      blocks.push(para("No amenities recorded for the subject property.", { italics: true, color: MUTED }));
+    }
   }
 
   const links = Object.entries(property.listingLinks ?? {})

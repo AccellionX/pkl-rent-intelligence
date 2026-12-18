@@ -448,6 +448,7 @@ export interface Database {
           community_amenities: string[];
           unit_amenities: string[];
           notes: string | null;
+          owner_facing_notes: string | null;
           source_document_id: string | null;
           created_at: string;
           updated_at: string;
@@ -470,6 +471,7 @@ export interface Database {
           community_amenities?: string[];
           unit_amenities?: string[];
           notes?: string | null;
+          owner_facing_notes?: string | null;
           source_document_id?: string | null;
         };
         Update: {
@@ -490,6 +492,7 @@ export interface Database {
           community_amenities?: string[];
           unit_amenities?: string[];
           notes?: string | null;
+          owner_facing_notes?: string | null;
           source_document_id?: string | null;
         };
         Relationships: [

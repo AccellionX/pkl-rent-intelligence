@@ -30,7 +30,16 @@ function croppedImg(src: string, crop: CropMeta, alt: string): string {
   return `<div class="crop-frame"><img src="${src}" alt="${escapeHtml(alt)}" style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%;width:${width.toFixed(2)}%;height:${height.toFixed(2)}%" /></div>`;
 }
 
-function splitAmenities(amenities: string[]): { inUnit: string[]; building: string[] } {
+function splitAmenities(
+  amenities: string[],
+  explicit?: { community?: string[]; inUnit?: string[] },
+): { inUnit: string[]; building: string[] } {
+  if (explicit?.community?.length || explicit?.inUnit?.length) {
+    return {
+      building: (explicit.community ?? []).map((a) => a.trim()).filter(Boolean),
+      inUnit: (explicit.inUnit ?? []).map((a) => a.trim()).filter(Boolean),
+    };
+  }
   const inUnit: string[] = [];
   const building: string[] = [];
   for (const raw of amenities) {
@@ -378,7 +387,10 @@ export function buildReportHtml(opts: {
     payload.availableUnits.find((u) => u.sqft != null)?.sqft ?? null;
   const subjectDom =
     payload.pricing.marketStats?.find((m) => m.daysOnMarket != null)?.daysOnMarket ?? null;
-  const { inUnit, building } = splitAmenities(payload.property.amenities);
+  const { inUnit, building } = splitAmenities(payload.property.amenities, {
+    community: payload.property.communityAmenities,
+    inUnit: payload.property.unitAmenities,
+  });
   const propertyNotes = payload.propertyNotes?.trim() || null;
   const holdLine =
     payload.narrative.document?.sections.suggestedActions?.trim() ||

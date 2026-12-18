@@ -7,4 +7,9 @@ export const reviewExtractionSchema = z.object({
   /** When accepting a candidate, associate with this unit type for approved comps. */
   unitTypeId: z.string().uuid().optional(),
   matchTier: z.enum(["strongest", "moderate", "context"]).optional(),
+  /**
+   * Optional owner-facing comparable commentary for PDF/DOCX.
+   * Review `reason` stays internal and is never auto-published.
+   */
+  ownerFacingNotes: z.string().trim().max(4000).optional().nullable(),
 });

@@ -21,6 +21,13 @@ import { LivePropertyDrive } from "@/components/live/live-property-drive";
 import { LiveSubjectUnitsManager } from "@/components/live/live-subject-units";
 import { LivePhotoManager } from "@/components/live/live-photo-manager";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
+import { usePendingAction } from "@/hooks/use-pending-action";
+import {
+  buildSubjectAmenityPersist,
+  formatAmenityText,
+  loadSubjectAmenityFields,
+} from "@/lib/properties/amenity-fields";
+import { shouldShowPropertySkeleton } from "@/lib/properties/save-property-ui";
 import { labelReportStatus } from "@/lib/ui/status-labels";
 import { apiErrorMessage, toUserFacingError } from "@/lib/ui/user-facing-error";
 import { toast } from "sonner";
@@ -37,7 +44,7 @@ type Property = {
   stories: number | null;
   unit_count: number | null;
   amenities: string[] | null;
-  external_links: Record<string, string> | null;
+  external_links: Record<string, unknown> | null;
 };
 
 type UnitType = {
@@ -79,12 +86,14 @@ function LiveBuildingDetailInner({ propertyId }: { propertyId: string }) {
   const [reports, setReports] = useState<ReportRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [amenitiesText, setAmenitiesText] = useState("");
+  const [communityAmenitiesText, setCommunityAmenitiesText] = useState("");
+  const [inUnitAmenitiesText, setInUnitAmenitiesText] = useState("");
+  const [uncategorizedAmenitiesText, setUncategorizedAmenitiesText] = useState("");
   const [zillowLink, setZillowLink] = useState("");
   const [aptsLink, setAptsLink] = useState("");
   const [websiteLink, setWebsiteLink] = useState("");
   const [propertyNotes, setPropertyNotes] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { pending: busy, run: runSave } = usePendingAction();
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
@@ -107,9 +116,23 @@ function LiveBuildingDetailInner({ propertyId }: { propertyId: string }) {
         }
         const p = propRes.json.data.property as Property;
         setProperty(p);
-        setAmenitiesText((p.amenities ?? []).join(", "));
-        setZillowLink(p.external_links?.zillow ?? "");
-        setAptsLink(p.external_links?.apartments ?? p.external_links?.apartments_com ?? "");
+        const amenityFields = loadSubjectAmenityFields(
+          p.amenities,
+          p.external_links as Record<string, unknown> | null,
+        );
+        setCommunityAmenitiesText(formatAmenityText(amenityFields.community));
+        setInUnitAmenitiesText(formatAmenityText(amenityFields.inUnit));
+        setUncategorizedAmenitiesText(formatAmenityText(amenityFields.uncategorized));
+        setZillowLink(
+          typeof p.external_links?.zillow === "string" ? p.external_links.zillow : "",
+        );
+        setAptsLink(
+          typeof p.external_links?.apartments === "string"
+            ? p.external_links.apartments
+            : typeof p.external_links?.apartments_com === "string"
+              ? p.external_links.apartments_com
+              : "",
+        );
         setWebsiteLink(
           typeof p.external_links?.website === "string" ? p.external_links.website : "",
         );
@@ -141,12 +164,12 @@ function LiveBuildingDetailInner({ propertyId }: { propertyId: string }) {
 
   async function saveProperty() {
     if (!property) return;
-    setBusy(true);
-    try {
-      const amenities = amenitiesText
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
+    await runSave(async () => {
+      const amenityPersist = buildSubjectAmenityPersist({
+        communityText: communityAmenitiesText,
+        inUnitText: inUnitAmenitiesText,
+        uncategorizedText: uncategorizedAmenitiesText,
+      });
       const res = await fetch(`/api/properties/${propertyId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
@@ -160,9 +183,11 @@ function LiveBuildingDetailInner({ propertyId }: { propertyId: string }) {
           yearBuilt: property.year_built,
           stories: property.stories,
           unitCount: property.unit_count,
-          amenities,
+          amenities: amenityPersist.amenities,
           externalLinks: {
             ...(property.external_links ?? {}),
+            communityAmenities: amenityPersist.communityAmenities,
+            unitAmenities: amenityPersist.unitAmenities,
             ...(zillowLink.trim().startsWith("http")
               ? { zillow: zillowLink.trim() }
               : {}),
@@ -178,16 +203,43 @@ function LiveBuildingDetailInner({ propertyId }: { propertyId: string }) {
       });
       const json = await res.json();
       if (!res.ok || !json.ok) throw new Error(apiErrorMessage(json, "Could not save property"));
+      const saved = json.data?.property as Property | undefined;
+      if (saved) {
+        setProperty(saved);
+        const amenityFields = loadSubjectAmenityFields(
+          saved.amenities,
+          saved.external_links as Record<string, unknown> | null,
+        );
+        setCommunityAmenitiesText(formatAmenityText(amenityFields.community));
+        setInUnitAmenitiesText(formatAmenityText(amenityFields.inUnit));
+        setUncategorizedAmenitiesText(formatAmenityText(amenityFields.uncategorized));
+      }
       toast.success("Changes saved.");
-      load();
-    } catch (err) {
+      // Do not blank the form with a full-page skeleton reload after save.
+      // Soft-refresh unit types / reports in the background without unmounting.
+      void Promise.all([
+        fetch(`/api/properties/${propertyId}/unit-types`).then((r) =>
+          r.json().then((body) => ({ ok: r.ok, body })),
+        ),
+        fetch(`/api/properties/${propertyId}/reports`).then((r) =>
+          r.json().then((body) => ({ ok: r.ok, body })),
+        ),
+      ]).then(([utRes, repRes]) => {
+        if (utRes.ok) setUnitTypes(utRes.body.data.unitTypes ?? []);
+        if (repRes.ok) setReports(repRes.body.data.reports ?? []);
+      });
+    }).catch((err) => {
       toast.error(toUserFacingError(err, "Could not save property"));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  if (loading) {
+  if (
+    shouldShowPropertySkeleton({
+      busy,
+      loading,
+      hasProperty: Boolean(property),
+    })
+  ) {
     return <PageSkeleton rows={3} />;
   }
 
@@ -350,13 +402,35 @@ function LiveBuildingDetailInner({ propertyId }: { propertyId: string }) {
                 />
               </div>
               <div className="sm:col-span-2">
-                <Label className="text-xs">Amenities (comma-separated)</Label>
+                <Label className="text-xs">Building / community amenities</Label>
                 <Textarea
-                  value={amenitiesText}
-                  onChange={(e) => setAmenitiesText(e.target.value)}
+                  value={communityAmenitiesText}
+                  onChange={(e) => setCommunityAmenitiesText(e.target.value)}
                   rows={2}
+                  placeholder="Comma-separated — fitness center, pool, parking…"
                 />
               </div>
+              <div className="sm:col-span-2">
+                <Label className="text-xs">In-unit amenities</Label>
+                <Textarea
+                  value={inUnitAmenitiesText}
+                  onChange={(e) => setInUnitAmenitiesText(e.target.value)}
+                  rows={2}
+                  placeholder="Comma-separated — washer/dryer, dishwasher…"
+                />
+              </div>
+              {uncategorizedAmenitiesText.trim() ? (
+                <div className="sm:col-span-2">
+                  <Label className="text-xs">
+                    Uncategorized amenities (move into the fields above — not auto-sorted)
+                  </Label>
+                  <Textarea
+                    value={uncategorizedAmenitiesText}
+                    onChange={(e) => setUncategorizedAmenitiesText(e.target.value)}
+                    rows={2}
+                  />
+                </div>
+              ) : null}
               <div>
                 <Label className="text-xs">Zillow listing link</Label>
                 <Input

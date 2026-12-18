@@ -277,6 +277,10 @@ export async function GET(request: Request, context: RouteContext) {
         distanceMiles:
           comp?.distance_miles != null ? Number(comp.distance_miles) : null,
         notes: (u.notes as string | null) ?? null,
+        ownerFacingNotes:
+          typeof (u as { owner_facing_notes?: unknown }).owner_facing_notes === "string"
+            ? ((u as { owner_facing_notes: string }).owner_facing_notes as string)
+            : null,
         hasAvailableData: Boolean(u.has_available_data),
       };
     });

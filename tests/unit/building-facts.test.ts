@@ -61,11 +61,23 @@ describe("buildingGroupKey", () => {
 });
 
 describe("owner-facing notes and placeholders", () => {
-  it("strips Bulk accepted from PDF notes", () => {
+  it("strips known internal stamps from legacy note strings", () => {
     expect(ownerFacingComparableNote("Bulk accepted")).toBeNull();
     expect(ownerFacingComparableNote("Bulk accepted · Near waterfront")).toBe(
       "Near waterfront",
     );
+  });
+
+  it("does not auto-publish stripped leftovers in production assembly", async () => {
+    const { resolveOwnerFacingComparableNotes } = await import(
+      "@/lib/reports/owner-facing-notes"
+    );
+    expect(
+      resolveOwnerFacingComparableNotes({
+        ownerFacingNotes: null,
+        internalNotes: "Bulk accepted · Near waterfront",
+      }),
+    ).toBeNull();
   });
 
   it("flags unfinished narrative placeholders", () => {

@@ -72,6 +72,7 @@ type UnitRow = {
   daysOnMarket: number | null;
   distanceMiles: number | null;
   notes: string | null;
+  ownerFacingNotes?: string | null;
   hasAvailableData?: boolean;
 };
 
@@ -134,6 +135,7 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
   const [reloadKey, setReloadKey] = useState(0);
   const [tierById, setTierById] = useState<Record<string, string>>({});
   const [rowReason, setRowReason] = useState<Record<string, string>>({});
+  const [ownerFacingDraft, setOwnerFacingDraft] = useState<Record<string, string>>({});
   const [domDraft, setDomDraft] = useState<Record<string, string>>({});
   const [photoCompId, setPhotoCompId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -289,6 +291,7 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
       matchTier?: string | null;
       daysOnMarket?: number | null;
       reason?: string;
+      ownerFacingNotes?: string | null;
     },
   ) {
     if (busyId) return;
@@ -313,6 +316,11 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
     } finally {
       setBusyId(null);
     }
+  }
+
+  function ownerFacingValue(unit: UnitRow): string {
+    if (ownerFacingDraft[unit.id] !== undefined) return ownerFacingDraft[unit.id];
+    return unit.ownerFacingNotes ?? "";
   }
 
   const pendingIds = useMemo(
@@ -516,7 +524,7 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
                     <Textarea
                       className="mt-1 text-sm"
                       rows={1}
-                      placeholder="Optional note for this decision"
+                      placeholder="Internal review note (staff only — not in the report)"
                       value={rowReason[m.id] ?? ""}
                       onChange={(e) =>
                         setRowReason((prev) => ({ ...prev, [m.id]: e.target.value }))
@@ -725,7 +733,7 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
                   <Textarea
                     className="mt-1 text-sm"
                     rows={1}
-                    placeholder="Optional note for this decision"
+                    placeholder="Internal review note (staff only — not in the report)"
                     value={rowReason[c.id] ?? ""}
                     onChange={(e) =>
                       setRowReason((prev) => ({ ...prev, [c.id]: e.target.value }))
@@ -827,6 +835,42 @@ function LiveComparablesReviewInner({ propertyId }: { propertyId: string }) {
                         }}
                       >
                         Save days on market
+                      </Button>
+                    </div>
+                    {u.notes?.trim() ? (
+                      <p className="text-xs text-ink-muted">
+                        Internal notes (not in report): {u.notes}
+                      </p>
+                    ) : null}
+                    <div className="space-y-1">
+                      <label className="text-xs text-ink-muted">
+                        Owner-facing commentary (included in PDF / Word when set)
+                      </label>
+                      <Textarea
+                        className="text-sm"
+                        rows={2}
+                        placeholder="Optional commentary for the property owner report"
+                        value={ownerFacingValue(u)}
+                        onChange={(e) =>
+                          setOwnerFacingDraft((prev) => ({
+                            ...prev,
+                            [u.id]: e.target.value,
+                          }))
+                        }
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        pending={busyId === u.id}
+                        disabled={busyId != null && busyId !== u.id}
+                        onClick={() =>
+                          void patchUnitData(u.id, {
+                            ownerFacingNotes: ownerFacingValue(u).trim() || null,
+                            reason: "Updated owner-facing comparable commentary",
+                          })
+                        }
+                      >
+                        Save commentary
                       </Button>
                     </div>
                   </div>

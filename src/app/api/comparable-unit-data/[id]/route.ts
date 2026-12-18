@@ -12,13 +12,15 @@ const patchSchema = z.object({
   matchTier: z.enum(["strongest", "moderate", "context"]).nullable().optional(),
   daysOnMarket: z.number().int().min(0).max(5000).nullable().optional(),
   reason: z.string().trim().min(1).max(2000).optional(),
+  /** Internal staff notes (audit). Not printed in owner PDF/DOCX. */
   notes: z.string().trim().max(4000).optional(),
+  /** Explicit owner-facing commentary for PDF/DOCX. */
+  ownerFacingNotes: z.string().trim().max(4000).nullable().optional(),
 });
 
 /**
- * Human-driven update of comparable unit data (status, tier, DOM).
- * Does not invent comps. Approving still requires an intentional status=approved body.
- * DOM edits are audited into notes with provenance — never silent overwrite without a reason.
+ * Human-driven update of comparable unit data (status, tier, DOM, notes).
+ * Internal review stamps stay on `notes`. Owner commentary uses `owner_facing_notes`.
  */
 export async function PATCH(request: Request, context: RouteContext) {
   try {
@@ -30,6 +32,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       body.status === undefined &&
       body.matchTier === undefined &&
       body.notes === undefined &&
+      body.ownerFacingNotes === undefined &&
       body.daysOnMarket === undefined
     ) {
       throw validationError("No updatable fields provided");
@@ -37,14 +40,18 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     const reason =
       body.reason?.trim() ||
-      body.notes?.trim() ||
-      (body.daysOnMarket !== undefined
-        ? "Updated days on market"
-        : "Updated comparable review");
+      (body.ownerFacingNotes !== undefined
+        ? "Updated owner-facing comparable commentary"
+        : body.notes?.trim() ||
+          (body.daysOnMarket !== undefined
+            ? "Updated days on market"
+            : "Updated comparable review"));
 
     const { data: row, error } = await supabase
       .from("comparable_unit_data")
-      .select("id, organization_id, status, match_tier, notes, days_on_market")
+      .select(
+        "id, organization_id, status, match_tier, notes, owner_facing_notes, days_on_market",
+      )
       .eq("id", id)
       .maybeSingle();
     if (error) throw validationError("Failed to load comparable unit data", error.message);
@@ -61,6 +68,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       );
     }
     const stamp = stampParts.join(" · ");
+    // Keep audit stamps on internal notes only — never promote into owner_facing_notes.
     const nextNotes = [row.notes, body.notes, stamp].filter(Boolean).join(" · ").slice(0, 5000);
 
     const { data: updated, error: updErr } = await supabase
@@ -72,6 +80,13 @@ export async function PATCH(request: Request, context: RouteContext) {
           ? { days_on_market: body.daysOnMarket }
           : {}),
         notes: nextNotes,
+        ...(body.ownerFacingNotes !== undefined
+          ? {
+              owner_facing_notes: body.ownerFacingNotes?.trim()
+                ? body.ownerFacingNotes.trim()
+                : null,
+            }
+          : {}),
       })
       .eq("id", id)
       .select("*")

@@ -422,7 +422,12 @@ export async function POST(request: Request, context: RouteContext) {
             has_available_data: hasAvailableData,
             community_amenities: communityAmenities,
             unit_amenities: unitAmenities,
+            // Internal audit only — never auto-copied into owner-facing PDF/DOCX.
             notes: [body.reason, missingNote].filter(Boolean).join(" · "),
+            owner_facing_notes:
+              typeof body.ownerFacingNotes === "string" && body.ownerFacingNotes.trim()
+                ? body.ownerFacingNotes.trim()
+                : null,
             source_document_id: extraction.source_document_id,
           },
           { onConflict: "comparable_property_id,unit_type_id,source_type" },

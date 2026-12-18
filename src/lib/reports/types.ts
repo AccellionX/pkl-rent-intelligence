@@ -133,6 +133,10 @@ export type CanonicalReportPayload = {
     stories: number | null;
     unitCount: number | null;
     amenities: string[];
+    /** Explicit building/community amenities when staff categorized them. */
+    communityAmenities?: string[];
+    /** Explicit in-unit amenities when staff categorized them. */
+    unitAmenities?: string[];
     listingLinks: Record<string, string>;
     photoPaths: string[];
     /** Ordered subject/comp photo records with optional 3:2 crop metadata. Optional on older snapshots. */

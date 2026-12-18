@@ -20,6 +20,11 @@ import {
   recoverBuildingFactsFromBlock,
 } from "@/lib/extraction/building-facts";
 import { parseCropMetadata } from "@/lib/photos/load-for-pdf";
+import {
+  listingUrlFromComparableNotes,
+  resolveOwnerFacingComparableNotes,
+  stripInternalReviewStamps,
+} from "@/lib/reports/owner-facing-notes";
 import { reportInputFingerprint } from "./fingerprint";
 import { parseNarrativeDocument } from "./narrative-document";
 import type {
@@ -28,6 +33,9 @@ import type {
   CanonicalReportPayload,
 } from "./types";
 import { selectWeeksForReportPeriod } from "./weekly-period";
+import {
+  loadSubjectAmenityFields,
+} from "@/lib/properties/amenity-fields";
 
 type Client = SupabaseClient<Database>;
 
@@ -45,7 +53,9 @@ function listingLinksFromJson(value: Json): Record<string, string> {
   const rec = asRecord(value);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(rec)) {
-    if (k === "propertyNotes") continue;
+    if (k === "propertyNotes" || k === "communityAmenities" || k === "unitAmenities") {
+      continue;
+    }
     if (typeof v === "string" && v.trim()) out[k] = v;
   }
   return out;
@@ -63,32 +73,18 @@ function stringList(value: unknown): string[] {
     .map((v) => v.trim());
 }
 
-/** Pull a public listing URL staff already stored in comparable notes. */
-export function listingUrlFromComparableNotes(
-  notes: string | null | undefined,
-): string | null {
-  if (!notes) return null;
-  const m = notes.match(/\bWebsite:\s*(https?:\/\/\S+)/i);
-  return m?.[1] ?? null;
-}
+export {
+  listingUrlFromComparableNotes,
+  resolveOwnerFacingComparableNotes,
+  stripInternalReviewStamps,
+};
 
-/** Strip internal review stamps from owner-facing comparable notes. */
+/**
+ * @deprecated Prefer resolveOwnerFacingComparableNotes with owner_facing_notes.
+ * Legacy stripper kept for callers/tests; production assembly no longer promotes leftovers.
+ */
 export function ownerFacingComparableNote(notes: string | null | undefined): string | null {
-  if (!notes?.trim()) return null;
-  const cleaned = notes
-    .split(" · ")
-    .map((p) => p.trim())
-    .filter((p) => p && !/^\[\d{4}-\d{2}-\d{2}/.test(p))
-    .filter((p) => !/^DOM\s/i.test(p))
-    .filter((p) => !/Created from reviewed/i.test(p))
-    .filter((p) => !/Staff comparable review/i.test(p))
-    .filter((p) => !/Accepted during comparable review/i.test(p))
-    .filter((p) => !/^Bulk accepted$/i.test(p))
-    .filter((p) => !/^Bulk excluded$/i.test(p))
-    .filter((p) => !/review-only until approved/i.test(p))
-    .join(" · ")
-    .trim();
-  return cleaned || null;
+  return stripInternalReviewStamps(notes);
 }
 
 const PLACEHOLDER_NARRATIVE_RE =
@@ -407,12 +403,20 @@ export async function assembleReportPayload(
     const monthly = monthlyComparableRent(row.rent_min, row.rent_max);
     const unitNotes =
       typeof row.notes === "string" ? row.notes : null;
+    const ownerFacingFromRow =
+      typeof row.owner_facing_notes === "string" ? row.owner_facing_notes : null;
     const propertyNotes =
       typeof comp?.notes === "string" ? comp.notes : null;
     const combinedNotes = [unitNotes, propertyNotes]
       .filter(Boolean)
       .join(" · ");
-    const ownerNotes = ownerFacingComparableNote(combinedNotes);
+    // Only explicitly published owner_facing_notes appear in PDF/DOCX.
+    // Internal review reasons stay in notes / review_decisions and are withheld.
+    const ownerNotes = resolveOwnerFacingComparableNotes({
+      ownerFacingNotes: ownerFacingFromRow,
+      internalNotes: combinedNotes,
+      allowLegacyPromotion: false,
+    });
     if (/furnished|seasonal|short[-\s]?term/i.test(combinedNotes)) {
       furnishedWarnings.push(
         `${comp?.name ?? "A comparable"} is marked furnished, seasonal, or short-term in source notes — confirm before treating it as a standard annual rental.`,
@@ -749,12 +753,37 @@ export async function assembleReportPayload(
       yearBuilt: property.year_built ?? helloSubjectBuilding?.yearBuilt ?? null,
       stories: property.stories ?? helloSubjectBuilding?.stories ?? null,
       unitCount: property.unit_count ?? helloSubjectBuilding?.totalUnits ?? null,
-      amenities: property.amenities?.length
-        ? property.amenities
-        : [
-            ...(helloSubjectBuilding?.unit ?? []),
-            ...(helloSubjectBuilding?.community ?? []),
-          ],
+      ...(() => {
+        const categorized = loadSubjectAmenityFields(
+          property.amenities,
+          asRecord(property.external_links),
+        );
+        const staffList = [
+          ...categorized.community,
+          ...categorized.inUnit,
+          ...categorized.uncategorized,
+        ];
+        const hasExplicit =
+          categorized.community.length > 0 || categorized.inUnit.length > 0;
+        return {
+          amenities: staffList.length
+            ? staffList
+            : [
+                ...(helloSubjectBuilding?.unit ?? []),
+                ...(helloSubjectBuilding?.community ?? []),
+              ],
+          communityAmenities: hasExplicit
+            ? categorized.community
+            : helloSubjectBuilding?.community?.length
+              ? helloSubjectBuilding.community
+              : undefined,
+          unitAmenities: hasExplicit
+            ? categorized.inUnit
+            : helloSubjectBuilding?.unit?.length
+              ? helloSubjectBuilding.unit
+              : undefined,
+        };
+      })(),
       listingLinks: listingLinksFromJson(property.external_links),
       photoPaths: subjectPhotoPaths,
       photos: photoRecords,

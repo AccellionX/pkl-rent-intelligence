@@ -1,30 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-
-/**
- * Mirrors usePendingAction lock semantics without React Testing Library.
- * The hook uses the same ref + pending state pattern.
- */
-function createPendingGuard() {
-  let pending = false;
-  let lock = false;
-
-  return {
-    get pending() {
-      return pending;
-    },
-    async run<T>(action: () => Promise<T>): Promise<T | undefined> {
-      if (lock) return undefined;
-      lock = true;
-      pending = true;
-      try {
-        return await action();
-      } finally {
-        lock = false;
-        pending = false;
-      }
-    },
-  };
-}
+import { createPendingGuard } from "./pending-guard-fixture";
 
 describe("pending action / duplicate-submit guard", () => {
   it("blocks a second run while the first is in flight", async () => {

@@ -32,7 +32,16 @@ function formatPreparedDate(isoOrDate: string | null | undefined): string {
   });
 }
 
-function splitAmenities(amenities: string[]): { inUnit: string[]; building: string[] } {
+function splitAmenities(
+  amenities: string[],
+  explicit?: { community?: string[]; inUnit?: string[] },
+): { inUnit: string[]; building: string[] } {
+  if (explicit?.community?.length || explicit?.inUnit?.length) {
+    return {
+      building: (explicit.community ?? []).map((a) => a.trim()).filter(Boolean),
+      inUnit: (explicit.inUnit ?? []).map((a) => a.trim()).filter(Boolean),
+    };
+  }
   const inUnit: string[] = [];
   const building: string[] = [];
   for (const raw of amenities) {
@@ -449,7 +458,10 @@ export function renderReportPdfWithJsPdf(opts: {
   y += stripH + 14;
 
   // Two-column amenities + listings
-  const { inUnit, building } = splitAmenities(payload.property.amenities);
+  const { inUnit, building } = splitAmenities(payload.property.amenities, {
+    community: payload.property.communityAmenities,
+    inUnit: payload.property.unitAmenities,
+  });
   const colGap = 18;
   const halfW = (contentW - colGap) / 2;
   const leftX = MARGIN;
