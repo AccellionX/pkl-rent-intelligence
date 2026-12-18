@@ -12,6 +12,8 @@ export type MapPointInput = {
   latitude: number | null;
   longitude: number | null;
   addressLabel?: string | null;
+  /** Stable 1-based comparable number aligned with the comps table. */
+  markerNumber?: number | null;
 };
 
 export type StaticCompMapResult = {
@@ -70,16 +72,33 @@ function escapeXml(s: string): string {
  * Group properties that share nearly-identical coordinates so markers stay readable.
  */
 function clusterPoints(
-  points: Array<{ id: string; label: string; kind: MapPointKind; lat: number; lng: number }>,
+  points: Array<{
+    id: string;
+    label: string;
+    kind: MapPointKind;
+    lat: number;
+    lng: number;
+    markerNumber: number | null;
+  }>,
 ): Array<{
   lat: number;
   lng: number;
-  members: Array<{ id: string; label: string; kind: MapPointKind }>;
+  members: Array<{
+    id: string;
+    label: string;
+    kind: MapPointKind;
+    markerNumber: number | null;
+  }>;
 }> {
   const clusters: Array<{
     lat: number;
     lng: number;
-    members: Array<{ id: string; label: string; kind: MapPointKind }>;
+    members: Array<{
+      id: string;
+      label: string;
+      kind: MapPointKind;
+      markerNumber: number | null;
+    }>;
   }> = [];
   const eps = 0.00015; // ~15m
   for (const p of points) {
@@ -87,12 +106,24 @@ function clusterPoints(
       (c) => Math.abs(c.lat - p.lat) < eps && Math.abs(c.lng - p.lng) < eps,
     );
     if (existing) {
-      existing.members.push({ id: p.id, label: p.label, kind: p.kind });
+      existing.members.push({
+        id: p.id,
+        label: p.label,
+        kind: p.kind,
+        markerNumber: p.markerNumber,
+      });
     } else {
       clusters.push({
         lat: p.lat,
         lng: p.lng,
-        members: [{ id: p.id, label: p.label, kind: p.kind }],
+        members: [
+          {
+            id: p.id,
+            label: p.label,
+            kind: p.kind,
+            markerNumber: p.markerNumber,
+          },
+        ],
       });
     }
   }
@@ -114,6 +145,7 @@ export function buildStaticComparableMap(
     kind: MapPointKind;
     lat: number;
     lng: number;
+    markerNumber: number | null;
   }> = [];
 
   for (const p of inputs) {
@@ -132,6 +164,7 @@ export function buildStaticComparableMap(
       kind: p.kind,
       lat: p.latitude!,
       lng: p.longitude!,
+      markerNumber: p.markerNumber ?? null,
     });
   }
 
@@ -159,9 +192,9 @@ export function buildStaticComparableMap(
   const clusters = clusterPoints(mappable);
   const markerEls: string[] = [];
 
-  clusters.forEach((cluster, idx) => {
+  let fallbackCompNumber = 0;
+  clusters.forEach((cluster) => {
     const base = project(cluster.lat, cluster.lng, bounds, plot);
-    const hasSubject = cluster.members.some((m) => m.kind === "subject");
     const count = cluster.members.length;
 
     // Spread overlapping markers in a small ring for readability
@@ -179,15 +212,15 @@ export function buildStaticComparableMap(
           <text x="${x}" y="${y - 14}" text-anchor="middle" fill="${NAVY}" font-family="Helvetica, Arial, sans-serif" font-size="9" font-weight="700">${escapeXml(shortLabel(m.label))}</text>
         `);
       } else {
+        fallbackCompNumber += 1;
+        const num = m.markerNumber ?? fallbackCompNumber;
         markerEls.push(`
           <circle cx="${x}" cy="${y}" r="7" fill="${NAVY}" stroke="#fff" stroke-width="1.5"/>
-          <text x="${x}" y="${y + 3.2}" text-anchor="middle" fill="#fff" font-family="Helvetica, Arial, sans-serif" font-size="8" font-weight="700">${idx + 1}</text>
+          <text x="${x}" y="${y + 3.2}" text-anchor="middle" fill="#fff" font-family="Helvetica, Arial, sans-serif" font-size="8" font-weight="700">${num}</text>
           <text x="${x}" y="${y - 12}" text-anchor="middle" fill="${INK}" font-family="Helvetica, Arial, sans-serif" font-size="8">${escapeXml(shortLabel(m.label))}</text>
         `);
       }
     });
-
-    void hasSubject;
   });
 
   const unmappedNote =

@@ -82,11 +82,71 @@ function drawCenteredFooter(doc: jsPDF, payload: CanonicalReportPayload, mode: P
   }
 }
 
+/** Bottom reserve above footer rule (footer at h-36 / h-22). */
+const FOOTER_RESERVE_PT = 52;
+const PAGE_TOP_PT = 52;
+
 function ensureSpace(doc: DocWithTable, y: number, need: number): number {
   const h = doc.internal.pageSize.getHeight();
-  if (y + need < h - 48) return y;
+  if (y + need < h - FOOTER_RESERVE_PT) return y;
   doc.addPage();
-  return 56;
+  return PAGE_TOP_PT;
+}
+
+/** Measure wrapped text height for keep-together / page-break decisions. */
+function measureTextHeight(
+  doc: jsPDF,
+  text: string,
+  maxWidth: number,
+  fontSize: number,
+  lineHeight = 1.25,
+): number {
+  doc.setFontSize(fontSize);
+  const lines = doc.splitTextToSize(text, maxWidth);
+  return Math.max(1, lines.length) * fontSize * lineHeight;
+}
+
+function estimateCompCardHeight(
+  doc: DocWithTable,
+  c: CanonicalReportPayload["comparables"]["approvedIncluded"][number],
+  payload: CanonicalReportPayload,
+  contentW: number,
+  photoDataUrls: Record<string, string>,
+): number {
+  let h = 14; // name + tier
+  const zip = c.postalCode ? ` ${c.postalCode}` : "";
+  const status = c.isActive ? "Active" : "Inactive";
+  const addr = `${c.addressLine1}, ${c.city}, ${c.state}${zip}${c.distanceMiles != null ? ` · ${c.distanceMiles} mi` : ""} · ${sourceLine(c)} · ${status}`;
+  h += measureTextHeight(doc, addr, contentW, 8, 1.25) + 4;
+  const photoCount = c.photoPaths
+    .map((p) => photoDataUrls[p])
+    .filter(Boolean)
+    .slice(0, 3).length;
+  if (photoCount > 0) {
+    const imgW = (contentW - 12) / 3;
+    h += imgW / 1.5 + 8;
+  }
+  h += 40; // stats band
+  const amen = comparableAmenityPresentation(c.communityAmenities, c.unitAmenities);
+  if (amen.bothEmpty && amen.compactLine) {
+    h += 18;
+  } else {
+    const colW = (contentW - 12) / 2;
+    const leftH = amen.community.length
+      ? 14 + amen.community.reduce((sum, item) => sum + measureTextHeight(doc, `• ${item}`, colW, 9, 1.22), 0)
+      : 0;
+    const rightH = amen.inUnit.length
+      ? 14 + amen.inUnit.reduce((sum, item) => sum + measureTextHeight(doc, `• ${item}`, colW, 9, 1.22), 0)
+      : 0;
+    h += Math.max(leftH, rightH) + 6;
+  }
+  if (c.notes) {
+    h += measureTextHeight(doc, c.notes, contentW, 8.5, 1.25) + 10;
+  } else {
+    h += 8;
+  }
+  void payload;
+  return h;
 }
 
 function labelSource(source: string): string {
@@ -773,24 +833,23 @@ export function renderReportPdfWithJsPdf(opts: {
     }
 
     for (const c of comps) {
-      // Keep card heading + address + stats band together (avoid orphan titles).
-      const previewUrls = c.photoPaths
-        .map((p) => photoDataUrls[p])
-        .filter((u): u is string => Boolean(u))
-        .slice(0, 3);
-      const slotGap = 6;
-      const slotW = (contentW - slotGap * 2) / 3;
-      const previewImgH = previewUrls.length > 0 ? slotW / (3 / 2) + 12 : 0;
-      y = ensureSpace(doc, y, 88 + previewImgH);
+      // Prefer keeping the whole card together; if taller than a page, fall back
+      // to keeping the heading + address + photos + stats band intact.
+      const estimated = estimateCompCardHeight(doc, c, payload, contentW, photoDataUrls);
+      const pageBody = doc.internal.pageSize.getHeight() - FOOTER_RESERVE_PT - PAGE_TOP_PT;
+      y = ensureSpace(doc, y, Math.min(estimated, pageBody - 8));
+
       doc.setFont("helvetica", "bold");
       doc.setFontSize(11);
       doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-      doc.text(c.name, MARGIN, y);
+      const nameLines = doc.splitTextToSize(c.name, contentW - 110);
+      doc.text(nameLines, MARGIN, y);
       doc.setFontSize(8);
       const tierColor = matchTierColor(c.matchTier);
       doc.setTextColor(tierColor.r, tierColor.g, tierColor.b);
       doc.text(labelMatch(c.matchTier), pageWidth - MARGIN, y, { align: "right" });
-      y += 12;
+      y += Math.max(12, nameLines.length * 12);
+
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
       doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
@@ -801,13 +860,12 @@ export function renderReportPdfWithJsPdf(opts: {
       doc.text(addrLines, MARGIN, y);
       y += addrLines.length * 10 + 4;
 
-      // Up to 3 real photos per comparable — never blank placeholders.
+      // Up to 3 real photos — collapse entirely when none (no empty placeholders).
       const compUrls = c.photoPaths
         .map((p) => photoDataUrls[p])
         .filter((u): u is string => Boolean(u))
         .slice(0, 3);
       if (compUrls.length > 0) {
-        // Fixed 3-up slot width so 1–3 photos stay consistently sized (855 gold).
         const gap = 6;
         const slotCount = 3;
         const imgW = (contentW - gap * (slotCount - 1)) / slotCount;
@@ -826,7 +884,7 @@ export function renderReportPdfWithJsPdf(opts: {
         y += imgH + 8;
       }
 
-      // Mini stats — gold card fields
+      y = ensureSpace(doc, y, 40);
       doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
       doc.roundedRect(MARGIN, y, contentW, 32, 2, 2, "F");
       const mini: Array<[string, string]> = [
@@ -854,7 +912,8 @@ export function renderReportPdfWithJsPdf(opts: {
         doc.setFont("helvetica", "bold");
         doc.setFontSize(7.5);
         doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-        doc.text(value, x, y + 23);
+        const valueLines = doc.splitTextToSize(value, miniW - 4);
+        doc.text(valueLines[0] ?? "—", x, y + 23);
       });
       y += 40;
 
@@ -866,7 +925,12 @@ export function renderReportPdfWithJsPdf(opts: {
         doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
         doc.text(amen.compactLine, MARGIN, y);
         y += 14;
-      } else {
+      } else if (amen.community.length || amen.inUnit.length) {
+        const amenBlockH = Math.max(
+          amen.community.length ? 14 + amen.community.length * 12 : 0,
+          amen.inUnit.length ? 14 + amen.inUnit.length * 12 : 0,
+        );
+        y = ensureSpace(doc, y, Math.min(amenBlockH, 80));
         const amenTop = y;
         doc.setFont("helvetica", "bold");
         doc.setFontSize(9);
@@ -907,7 +971,7 @@ export function renderReportPdfWithJsPdf(opts: {
         doc.text(noteLines, MARGIN, y);
         y += noteLines.length * 11 + 10;
       } else {
-        y += 8;
+        y += 6;
       }
     }
   };

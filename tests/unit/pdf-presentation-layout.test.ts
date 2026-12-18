@@ -232,7 +232,7 @@ describe("PDF presentation helpers", () => {
 
 describe("PDF section order and tours (jsPDF)", () => {
   it("bumps layout version for presentation fixes", () => {
-    expect(PDF_LAYOUT_VERSION).toBe("855-gold-v10-map");
+    expect(PDF_LAYOUT_VERSION).toBe("855-gold-v12-hybrid-density");
   });
 
   it("keeps recommendation on page 2 and comps summary on page 3+", async () => {
@@ -275,5 +275,55 @@ describe("PDF section order and tours (jsPDF)", () => {
     expect(html).toMatch(/Tours and prospect feedback/);
     expect(html).toMatch(/No tour or prospect activity recorded for this period/);
     expect(html).not.toMatch(/Not published on the source pull/);
+    expect(html).toContain("tours-block");
+    expect(html).toContain("weekly-block");
+  });
+
+  it("shows satellite unavailable instead of empty map when raster missing", () => {
+    const payload = basePayload();
+    payload.comparableMap = {
+      svg: "<svg></svg>",
+      width: 640,
+      height: 400,
+      unmapped: [],
+      rasterDataUrl: null,
+      unavailableReason: "Satellite map unavailable — Maps Static API is not enabled on the Google Cloud project.",
+    };
+    const html = buildReportHtml({ payload, mode: "final", photoDataUrls: {} });
+    expect(html).toContain('class="map-panel map-unavailable');
+    expect(html).toMatch(/Maps Static API is not enabled/);
+    expect(html).not.toContain('class="map-raster"');
+  });
+
+  it("embeds hybrid raster map with legend and attribution when present", () => {
+    const payload = basePayload();
+    payload.comparableMap = {
+      svg: "<svg></svg>",
+      width: 640,
+      height: 400,
+      unmapped: [],
+      rasterDataUrl: "data:image/png;base64,AAA",
+      attribution: "Map data © Google",
+      unavailableReason: null,
+    };
+    const html = buildReportHtml({ payload, mode: "final", photoDataUrls: {} });
+    expect(html).toContain('class="map-raster"');
+    expect(html).toMatch(/Subject property/);
+    expect(html).toMatch(/Approved comparables/);
+    expect(html).toMatch(/Map data © Google/);
+    expect(html).not.toContain('class="map-panel map-unavailable');
+  });
+
+  it("collapses photo strip for comps without photos", () => {
+    const html = buildReportHtml({
+      payload: basePayload(),
+      mode: "final",
+      photoDataUrls: {},
+    });
+    const cards = html.match(/<article class="comp[\s\S]*?<\/article>/g) ?? [];
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      expect(card).not.toContain('class="strip');
+    }
   });
 });

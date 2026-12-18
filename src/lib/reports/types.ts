@@ -161,10 +161,19 @@ export type CanonicalReportPayload = {
    * renderers may rebuild from addresses + geocode when absent.
    */
   comparableMap?: {
+    /** Schematic SVG fallback / legend companion (never presented alone as a satellite map). */
     svg: string;
     width: number;
     height: number;
     unmapped: Array<{ id: string; label: string; kind: "subject" | "comparable"; reason: string }>;
+    /**
+     * Hybrid satellite raster from Google Maps Static API when available.
+     * Prefer this for PDF/DOCX/preview. Data URL (png/jpeg) — server-generated only.
+     */
+    rasterDataUrl?: string | null;
+    rasterContentType?: "image/png" | "image/jpeg" | null;
+    attribution?: string | null;
+    unavailableReason?: string | null;
   } | null;
   unitType: {
     id: string;

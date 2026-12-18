@@ -2,6 +2,13 @@ import type { CanonicalReportPayload } from "@/lib/reports/types";
 import type { PdfMode } from "./finalization";
 import { buildReportHtml } from "./html-template";
 
+/** Best-effort page count from PDF object stream (Playwright does not return it). */
+function countPdfPages(bytes: Uint8Array): number {
+  const text = Buffer.from(bytes).toString("latin1");
+  const matches = text.match(/\/Type\s*\/Page(?![s\w])/g);
+  return matches?.length && matches.length > 0 ? matches.length : -1;
+}
+
 /**
  * Playwright HTML→PDF path — closest visual match to the 855 gold sample.
  * Prefer this when Chromium is installed (local / Railway worker).
@@ -52,17 +59,18 @@ export async function renderReportPdfWithPlaywright(opts: {
     const page = await browser.newPage();
     // networkidle lets Google Fonts (Source Sans 3) finish loading for print fidelity
     await page.setContent(html, { waitUntil: "networkidle", timeout: 60_000 });
+    // Margins + page numbers come from CSS @page in html-template (avoid double footers).
     const pdfBuffer = await page.pdf({
       format: "Letter",
       printBackground: true,
-      displayHeaderFooter: true,
-      headerTemplate: "<div></div>",
-      footerTemplate: `<div style="width:100%;font-size:8px;color:#6F737A;text-align:center;font-family:Helvetica,Arial,sans-serif;padding-bottom:8px;"><span class="pageNumber"></span></div>`,
-      margin: { top: "0.55in", bottom: "0.72in", left: "0.6in", right: "0.6in" },
+      displayHeaderFooter: false,
+      preferCSSPageSize: true,
+      margin: { top: "0", bottom: "0", left: "0", right: "0" },
     });
+    const bytes = new Uint8Array(pdfBuffer);
     return {
-      bytes: new Uint8Array(pdfBuffer),
-      pageCount: -1,
+      bytes,
+      pageCount: countPdfPages(bytes),
       engine: "playwright",
     };
   } finally {

@@ -106,7 +106,7 @@ function heading(text: string, level: (typeof HeadingLevel)[keyof typeof Heading
       level === HeadingLevel.HEADING_1
         ? { bottom: { style: BorderStyle.SINGLE, size: 12, color: GOLD, space: 1 } }
         : undefined,
-    spacing: { before: level === HeadingLevel.HEADING_1 ? 320 : 200, after: 120 },
+    spacing: { before: level === HeadingLevel.HEADING_1 ? 220 : 140, after: 80 },
     children: [run(text, { bold: true, size, color: NAVY })],
   });
 }
@@ -132,7 +132,7 @@ function cell(
       type: ShadingType.CLEAR,
       fill: header ? NAVY : opts?.fill ?? WHITE,
     },
-    margins: { top: 60, bottom: 60, left: 80, right: 80 },
+    margins: { top: 48, bottom: 48, left: 64, right: 64 },
     children: [
       new Paragraph({
         children: [
@@ -308,7 +308,15 @@ function subjectPhotoUrls(
   return out.slice(0, 6);
 }
 
+function resolveMapRaster(opts: RenderCanonicalReportDocxOptions): string | null {
+  const raw = opts.payload.comparableMap?.rasterDataUrl?.trim() || null;
+  if (!raw?.startsWith("data:image/")) return null;
+  return raw;
+}
+
 function resolveMapSvg(opts: RenderCanonicalReportDocxOptions): string | null {
+  // Prefer hybrid satellite raster; SVG schematic is not used as a satellite substitute.
+  if (resolveMapRaster(opts)) return null;
   const raw = opts.mapSvg === undefined ? opts.payload.comparableMap?.svg : opts.mapSvg;
   const svg = (raw ?? "").trim();
   if (!svg.includes("<svg")) return null;
@@ -323,6 +331,12 @@ function resolveUnmapped(
     label: item.label,
     reason: item.reason,
   }));
+}
+
+function mapRasterParagraph(dataUrl: string): Paragraph | null {
+  const image = imageFromDataUrl(dataUrl, 620, 360);
+  if (!image) return null;
+  return new Paragraph({ spacing: { before: 80, after: 80 }, children: [image] });
 }
 
 function mapParagraph(svg: string): Paragraph | null {
@@ -740,10 +754,42 @@ function buildChildren(
   }
 
   blocks.push(heading("Comparable map"));
-  const svg = flags.includeMap ? resolveMapSvg(opts) : null;
-  const drawnMap = svg ? mapParagraph(svg) : null;
-  if (drawnMap) blocks.push(drawnMap);
-  else blocks.push(para("A map is not available for this report.", { italics: true, color: MUTED }));
+  if (flags.includeMap) {
+    const raster = resolveMapRaster(opts);
+    const drawnRaster = raster ? mapRasterParagraph(raster) : null;
+    if (drawnRaster) {
+      blocks.push(drawnRaster);
+      blocks.push(
+        para("S — Subject property · Numbered markers — approved comparables", {
+          size: 16,
+          color: MUTED,
+          after: 40,
+        }),
+      );
+      blocks.push(
+        para(opts.payload.comparableMap?.attribution ?? "Map data © Google", {
+          size: 14,
+          color: MUTED,
+          after: 80,
+        }),
+      );
+    } else {
+      const svg = resolveMapSvg(opts);
+      const drawnMap = svg ? mapParagraph(svg) : null;
+      if (drawnMap) blocks.push(drawnMap);
+      else {
+        blocks.push(
+          para(
+            opts.payload.comparableMap?.unavailableReason ??
+              "Satellite map unavailable — hybrid imagery could not be loaded for this report.",
+            { italics: true, color: MUTED },
+          ),
+        );
+      }
+    }
+  } else {
+    blocks.push(para("A map is not available for this report.", { italics: true, color: MUTED }));
+  }
   const unmapped = resolveUnmapped(opts);
   if (unmapped.length) {
     blocks.push(para("Not placed on the map", { bold: true, color: NAVY, after: 40 }));
@@ -851,7 +897,7 @@ async function packDocument(payload: CanonicalReportPayload, children: Block[]):
         properties: {
           page: {
             size: { width: 12240, height: 15840 },
-            margin: { top: 900, right: 720, bottom: 900, left: 720 },
+            margin: { top: 720, right: 720, bottom: 720, left: 720 },
           },
         },
         headers: {

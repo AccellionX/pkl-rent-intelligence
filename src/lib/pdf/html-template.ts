@@ -314,11 +314,11 @@ export function buildReportHtml(opts: {
       : "—";
   const tours = toursPresentation(latest?.agent ?? null);
   const weeklyMetricsBlock = latest
-    ? `<section class="avoid-break">
+    ? `<section class="weekly-block">
         <h2>Weekly listing update — ${escapeHtml(latest.weekStart)} – ${escapeHtml(latest.weekEnd)}</h2>
         <p class="note">${escapeHtml(payload.weekly.scopeNote)}</p>
         ${latest.agent.weeklyComments ? `<p>${escapeHtml(latest.agent.weeklyComments)}</p>` : ""}
-        <div class="two">
+        <div class="two weekly-metrics">
           <div>
             <h4>Zillow listing performance</h4>
             <table class="lft">
@@ -351,7 +351,7 @@ export function buildReportHtml(opts: {
         </div>
       </section>`
     : `<section><h2>Weekly listing update</h2><p>No weekly marketing data for this reporting period (${escapeHtml(payload.report.periodStart)} – ${escapeHtml(payload.report.periodEnd)}). Figures from other weeks are not shown as current-week performance.</p></section>`;
-  const toursBlock = `<section class="avoid-break">
+  const toursBlock = `<section class="tours-block">
         <h2>Tours and prospect feedback</h2>
         <dl class="stats" style="grid-template-columns:repeat(3,1fr)">
           <div><dt>Tours requested</dt><dd>${escapeHtml(tours.toursRequested)}</dd></div>
@@ -472,7 +472,7 @@ export function buildReportHtml(opts: {
   }
   @page {
     size: letter;
-    margin: 0.55in 0.6in 0.65in 0.6in;
+    margin: 0.5in 0.55in 0.6in 0.55in;
     @bottom-center {
       content: "${escapeHtml(payload.property.name)} · ${escapeHtml(payload.unitType.label)} Rental Pricing Analysis · ${escapeHtml(PDF_BRAND.company)} · Page " counter(page);
       font: 7.5pt "Source Sans 3", Helvetica, Arial, sans-serif;
@@ -484,7 +484,7 @@ export function buildReportHtml(opts: {
     margin: 0; padding: 0;
     background: var(--paper);
     color: var(--ink);
-    font: 400 10.5pt/1.45 "Source Sans 3", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font: 400 10pt/1.38 "Source Sans 3", "Helvetica Neue", Helvetica, Arial, sans-serif;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -507,15 +507,15 @@ export function buildReportHtml(opts: {
   }
   header.doc img.logo { height: 48px; width: auto; display: block; }
   h2 {
-    font-size: 13pt; font-weight: 700; color: var(--navy);
-    margin: 22px 0 10px; padding-bottom: 5px; border-bottom: 1px solid var(--line);
+    font-size: 12.5pt; font-weight: 700; color: var(--navy);
+    margin: 14px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line);
     page-break-after: avoid; break-after: avoid;
   }
-  h3 { font-size: 11pt; margin: 12px 0 6px; font-weight: 700; color: var(--ink); page-break-after: avoid; }
-  h4 { font-size: 10pt; margin: 0 0 4px; color: var(--navy); }
-  p { margin: 0 0 8px; }
+  h3 { font-size: 10.5pt; margin: 10px 0 5px; font-weight: 700; color: var(--ink); page-break-after: avoid; }
+  h4 { font-size: 9.5pt; margin: 0 0 3px; color: var(--navy); }
+  p { margin: 0 0 6px; }
   ul { margin: 0; padding-left: 16px; }
-  li { margin: 2px 0; }
+  li { margin: 1px 0; }
   a { color: var(--navy); }
   .strip {
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0 12px;
@@ -535,9 +535,9 @@ export function buildReportHtml(opts: {
   .crop-frame img { position: absolute; max-width: none; object-fit: fill; height: auto; aspect-ratio: auto; }
   dl.stats {
     display: grid; grid-template-columns: repeat(6, 1fr); gap: 0;
-    margin: 10px 0 14px; background: var(--band); border-radius: 4px; padding: 10px 12px;
+    margin: 8px 0 10px; background: var(--band); border-radius: 4px; padding: 8px 10px;
   }
-  dl.stats.compact { grid-template-columns: repeat(6, 1fr); margin: 8px 0; }
+  dl.stats.compact { grid-template-columns: repeat(4, 1fr); margin: 6px 0; }
   dl.stats div { padding: 2px 6px 2px 0; }
   dl.stats dt { font-size: 7pt; color: var(--grey); margin: 0; font-weight: 600; }
   dl.stats dd { margin: 1px 0 0; font-size: 10.5pt; font-weight: 700; color: var(--ink); }
@@ -553,9 +553,9 @@ export function buildReportHtml(opts: {
   }
   .rec p { margin: 6px 0 0; color: inherit; font-size: 9.5pt; }
   .kpis {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 16px;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0 8px;
   }
-  .kpi { background: var(--band); padding: 10px 12px; border-radius: 4px; }
+  .kpi { background: var(--band); padding: 8px 10px; border-radius: 4px; }
   .kpi b { display: block; font-size: 13pt; font-weight: 700; color: var(--navy); line-height: 1.1; }
   .kpi span { font-size: 7pt; color: var(--grey); display: block; margin-bottom: 4px; }
   table { width: 100%; border-collapse: collapse; font-size: 8.5pt; margin: 6px 0 14px; }
@@ -571,14 +571,33 @@ export function buildReportHtml(opts: {
   .m-strongest { color: var(--good); }
   .m-moderate { color: var(--mod); }
   .m-context { color: var(--ctx); }
-  .comp { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .comp { padding: 10px 0; border-bottom: 1px solid var(--line); }
   .comp:last-child { border-bottom: 0; }
+  .comp .strip { margin: 6px 0 8px; }
   .comp-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
   .comp h3 { margin: 0; font-size: 11pt; color: var(--ink); }
   .addr { color: var(--grey); font-size: 8.5pt; margin: 2px 0 0; }
   .note { font-size: 9pt; color: var(--grey); font-style: italic; margin-top: 8px; }
   .avoid-break { break-inside: avoid; page-break-inside: avoid; }
-  .scale { position: relative; height: 88px; margin: 18px 0 4px; }
+  /* Keep small tours block with prior weekly content when space allows; do not force orphan pages. */
+  .tours-block { page-break-before: avoid; break-before: avoid-page; margin-top: 8px; }
+  /* Keep weekly metrics + tours together after comps/map (avoid orphan headings). */
+  .weekly-block { margin-top: 4px; page-break-before: always; break-before: page; }
+  .weekly-metrics { break-inside: avoid; page-break-inside: avoid; }
+  .weekly-block table { page-break-inside: avoid; break-inside: avoid; }
+  .map-panel { margin: 0.25rem 0 0.5rem; }
+  .map-raster { width: 100%; max-height: 360px; object-fit: contain; object-position: center; background: #0b1220; border: 1px solid #DDE0E5; border-radius: 4px; display: block; }
+  .map-legend { font-size: 0.78rem; color: #1B1D22; margin: 0.35rem 0 0.15rem; }
+  .map-legend-s, .map-legend-n {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 1.1rem; height: 1.1rem; border-radius: 999px; font-size: 0.65rem; font-weight: 700;
+  }
+  .map-legend-s { background: #C4A35A; color: #15224B; border: 1px solid #15224B; }
+  .map-legend-n { background: #15224B; color: #fff; }
+  .map-attr { font-size: 0.68rem; color: #6F737A; margin: 0 0 0.4rem; }
+  .map-unmapped { font-size: 0.75rem; color: #6F737A; margin: 0.25rem 0 0; padding-left: 1.1rem; }
+  .map-unavailable { background: #F2F4F7; border: 1px solid #DDE0E5; border-radius: 4px; padding: 0.85rem 1rem; }
+  .scale { position: relative; height: 78px; margin: 10px 0 2px; }
   .scale .axis { position: absolute; left: 0; right: 0; top: 48px; height: 2px; background: var(--grey-2); }
   .scale .tick { position: absolute; top: 40px; height: 18px; width: 2px; margin-left: -1px; background: var(--grey); border-radius: 1px; }
   .scale .tl { position: absolute; top: 62px; transform: translateX(-50%); font-size: 7pt; color: var(--grey); }
@@ -595,15 +614,21 @@ export function buildReportHtml(opts: {
     position: absolute; top: 38px; width: 10px; height: 10px; margin-left: -5px;
     background: var(--ink); transform: rotate(45deg); border-radius: 1px;
   }
-  .narr-block { margin: 0 0 14px; }
-  .narr-block h4 { margin: 0 0 6px; font-size: 10pt; color: var(--navy); font-weight: 700; page-break-after: avoid; }
-  p.narr { margin: 0 0 10px; font-size: 9.75pt; line-height: 1.55; color: var(--ink); }
+  .narr-block { margin: 0 0 8px; }
+  .narr-block h4 { margin: 0 0 4px; font-size: 10pt; color: var(--navy); font-weight: 700; page-break-after: avoid; }
+  p.narr { margin: 0 0 6px; font-size: 9.5pt; line-height: 1.42; color: var(--ink); }
   .amen-empty { margin: 6px 0 10px; font-size: 8.5pt; color: var(--grey); font-style: italic; }
   .legend-line { font-size: 8pt; color: var(--grey); margin: 0 0 10px; }
+  /* Body footer is redundant with CSS @page bottom-center — hide in print. */
   footer.page-foot {
-    margin-top: 28px; padding-top: 8px; border-top: 1px solid var(--line);
+    margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--line);
     text-align: center; font-size: 7.5pt; color: var(--grey);
   }
+  @media print {
+    footer.page-foot { display: none; }
+  }
+  dl.stats.compact div { padding: 1px 4px 1px 0; }
+  dl.stats.compact dd { font-size: 9.5pt; }
 </style>
 </head>
 <body>
@@ -705,19 +730,27 @@ ${draftBanner}
 
   <h2>Comparable property map</h2>
   ${
-    payload.comparableMap?.svg
-      ? `<div class="map-panel avoid-break">${payload.comparableMap.svg}${
-          payload.comparableMap.unmapped.filter((u) => u.kind === "comparable").length
-            ? `<ul class="map-unmapped">${payload.comparableMap.unmapped
-                .filter((u) => u.kind === "comparable")
-                .map(
-                  (u) =>
-                    `<li>${escapeHtml(u.label)}: ${escapeHtml(u.reason)}</li>`,
-                )
-                .join("")}</ul>`
-            : ""
-        }</div>`
-      : `<p class="note">Comparable map is generated when verified coordinates are available for the subject and approved comparables.</p>`
+    payload.comparableMap?.rasterDataUrl
+      ? `<div class="map-panel avoid-break">
+          <img class="map-raster" src="${escapeHtml(payload.comparableMap.rasterDataUrl)}" alt="Hybrid satellite map of subject and approved comparables" />
+          <p class="map-legend"><span class="map-legend-s">S</span> Subject property &nbsp;&nbsp; <span class="map-legend-n">1</span> Approved comparables (numbered)</p>
+          <p class="map-attr">${escapeHtml(payload.comparableMap.attribution ?? "Map data © Google")}</p>
+          ${
+            payload.comparableMap.unmapped.filter((u) => u.kind === "comparable").length
+              ? `<ul class="map-unmapped">${payload.comparableMap.unmapped
+                  .filter((u) => u.kind === "comparable")
+                  .map(
+                    (u) =>
+                      `<li>${escapeHtml(u.label)}: ${escapeHtml(u.reason)}</li>`,
+                  )
+                  .join("")}</ul>`
+              : ""
+          }
+        </div>`
+      : `<div class="map-panel map-unavailable avoid-break"><p class="note">${escapeHtml(
+          payload.comparableMap?.unavailableReason ??
+            "Satellite map unavailable — hybrid imagery could not be loaded for this report.",
+        )}</p></div>`
   }
 
   <h2>Reviewed and excluded</h2>

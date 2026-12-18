@@ -3,6 +3,11 @@ import type { Database } from "@/domain/database.types";
 import { geocodeAddress } from "@/lib/geo/geocode";
 import type { CanonicalReportPayload } from "@/lib/reports/types";
 import {
+  fetchGoogleHybridStaticMap,
+  staticMapBytesToDataUrl,
+  type StaticMapPoint,
+} from "./google-static-map";
+import {
   buildStaticComparableMap,
   type MapPointInput,
   type StaticCompMapResult,
@@ -17,11 +22,17 @@ export type ResolvedReportMap = StaticCompMapResult & {
     comparablePropertyId: string;
     latitude: number | null;
     longitude: number | null;
+    markerNumber: number | null;
   }>;
+  rasterDataUrl: string | null;
+  rasterContentType: "image/png" | "image/jpeg" | null;
+  attribution: string | null;
+  unavailableReason: string | null;
 };
 
 /**
- * Build a static comparable map for a report payload.
+ * Build a comparable map for a report payload.
+ * Prefers Google Maps Static API hybrid imagery when configured.
  * Geocodes missing coordinates via Google when configured; never fabricates.
  * Does not mutate the immutable snapshot — callers attach map at render time.
  */
@@ -29,23 +40,31 @@ export async function resolveComparableMapForPayload(opts: {
   supabase: Client;
   payload: CanonicalReportPayload;
 }): Promise<ResolvedReportMap> {
-  if (opts.payload.comparableMap?.svg) {
+  // Reuse a successful hybrid raster within the same render only.
+  // Do not short-circuit on unavailableReason — allow retry after API enablement.
+  if (opts.payload.comparableMap?.rasterDataUrl) {
+    const existing = opts.payload.comparableMap;
     return {
-      svg: opts.payload.comparableMap.svg,
-      width: opts.payload.comparableMap.width,
-      height: opts.payload.comparableMap.height,
+      svg: existing.svg,
+      width: existing.width,
+      height: existing.height,
       plotted: [],
-      unmapped: opts.payload.comparableMap.unmapped,
+      unmapped: existing.unmapped,
       legend: { subject: "Subject Property", comparable: "Approved Comparables" },
       subject: {
         latitude: opts.payload.property.latitude ?? null,
         longitude: opts.payload.property.longitude ?? null,
       },
-      comps: opts.payload.comparables.approvedIncluded.map((c) => ({
+      comps: opts.payload.comparables.approvedIncluded.map((c, i) => ({
         comparablePropertyId: c.comparablePropertyId,
         latitude: c.latitude ?? null,
         longitude: c.longitude ?? null,
+        markerNumber: i + 1,
       })),
+      rasterDataUrl: existing.rasterDataUrl ?? null,
+      rasterContentType: existing.rasterContentType ?? null,
+      attribution: existing.attribution ?? null,
+      unavailableReason: existing.unavailableReason ?? null,
     };
   }
 
@@ -81,6 +100,7 @@ export async function resolveComparableMapForPayload(opts: {
   ];
 
   const comps: ResolvedReportMap["comps"] = [];
+  let markerNumber = 0;
   for (const c of opts.payload.comparables.approvedIncluded) {
     let lat = c.latitude ?? null;
     let lng = c.longitude ?? null;
@@ -97,10 +117,12 @@ export async function resolveComparableMapForPayload(opts: {
         lng = geo.longitude;
       }
     }
+    markerNumber += 1;
     comps.push({
       comparablePropertyId: c.comparablePropertyId,
       latitude: lat,
       longitude: lng,
+      markerNumber,
     });
     points.push({
       id: c.comparablePropertyId,
@@ -108,6 +130,7 @@ export async function resolveComparableMapForPayload(opts: {
       kind: "comparable",
       latitude: lat,
       longitude: lng,
+      markerNumber,
       addressLabel: [c.addressLine1, c.city, c.state, c.postalCode]
         .filter(Boolean)
         .join(", "),
@@ -115,10 +138,49 @@ export async function resolveComparableMapForPayload(opts: {
   }
 
   const map = buildStaticComparableMap(points);
+
+  const staticPoints: StaticMapPoint[] = [];
+  if (subjectLat != null && subjectLng != null) {
+    staticPoints.push({
+      id: prop.id,
+      kind: "subject",
+      latitude: subjectLat,
+      longitude: subjectLng,
+    });
+  }
+  for (const c of comps) {
+    if (c.latitude == null || c.longitude == null) continue;
+    staticPoints.push({
+      id: c.comparablePropertyId,
+      kind: "comparable",
+      latitude: c.latitude,
+      longitude: c.longitude,
+      markerNumber: c.markerNumber ?? undefined,
+    });
+  }
+
+  let rasterDataUrl: string | null = null;
+  let rasterContentType: "image/png" | "image/jpeg" | null = null;
+  let attribution: string | null = null;
+  let unavailableReason: string | null = null;
+
+  const hybrid = await fetchGoogleHybridStaticMap(staticPoints);
+  if (hybrid.ok) {
+    rasterDataUrl = staticMapBytesToDataUrl(hybrid.bytes, hybrid.contentType);
+    rasterContentType = hybrid.contentType;
+    attribution = hybrid.attribution;
+  } else {
+    unavailableReason = hybrid.reason;
+  }
+
   return {
     ...map,
     subject: { latitude: subjectLat, longitude: subjectLng },
     comps,
+    rasterDataUrl,
+    rasterContentType,
+    attribution,
+    unavailableReason,
   };
 }
 
@@ -132,6 +194,10 @@ export function applyResolvedMapToPayload(
     width: map.width,
     height: map.height,
     unmapped: map.unmapped,
+    rasterDataUrl: map.rasterDataUrl,
+    rasterContentType: map.rasterContentType,
+    attribution: map.attribution,
+    unavailableReason: map.unavailableReason,
   };
   payload.property.latitude = map.subject.latitude;
   payload.property.longitude = map.subject.longitude;
