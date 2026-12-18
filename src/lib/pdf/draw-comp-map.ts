@@ -14,23 +14,23 @@ export function drawComparableMapSection(
   startY: number,
   opts: { margin: number; contentWidth: number; ensureSpace: (y: number, h: number) => number },
 ): number {
-  let y = opts.ensureSpace(startY, 28);
+  const boxW = opts.contentWidth;
+  const raster = payload.comparableMap?.rasterDataUrl?.trim() || null;
+  const unavailable =
+    payload.comparableMap?.unavailableReason?.trim() ||
+    "Satellite map unavailable — verified hybrid imagery could not be loaded.";
+  // Print-friendly height; unavailable panel stays compact so it can keep with the heading.
+  const boxH = raster
+    ? Math.min(220, Math.round(boxW * 0.55))
+    : 72;
+  // Keep heading + map panel together (no orphaned section title).
+  let y = opts.ensureSpace(startY, 18 + boxH + (raster ? 48 : 16));
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(13);
   doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
   doc.text("Comparable property map", opts.margin, y);
   y += 12;
-
-  const boxW = opts.contentWidth;
-  // Print-friendly height (~3.1") while leaving room for legend + attribution.
-  const boxH = Math.min(220, Math.round(boxW * 0.55));
-  y = opts.ensureSpace(y, boxH + 48);
-
-  const raster = payload.comparableMap?.rasterDataUrl?.trim() || null;
-  const unavailable =
-    payload.comparableMap?.unavailableReason?.trim() ||
-    "Satellite map unavailable — verified hybrid imagery could not be loaded.";
 
   if (raster) {
     try {
@@ -89,13 +89,13 @@ export function drawComparableMapSection(
     doc.setFillColor(PDF_BRAND.surface.r, PDF_BRAND.surface.g, PDF_BRAND.surface.b);
     doc.setDrawColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
     doc.setLineWidth(0.6);
-    doc.roundedRect(opts.margin, y, boxW, Math.min(boxH, 72), 2, 2, "FD");
+    doc.roundedRect(opts.margin, y, boxW, boxH, 2, 2, "FD");
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(PDF_BRAND.muted.r, PDF_BRAND.muted.g, PDF_BRAND.muted.b);
     const lines = doc.splitTextToSize(unavailable, boxW - 28);
     doc.text(lines, opts.margin + 14, y + 28);
-    y += Math.min(boxH, 72) + 8;
+    y += boxH + 8;
   }
 
   return drawMapFooter(doc, payload, y, opts);
