@@ -1,10 +1,20 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
+import sharp from "sharp";
 import {
   fetchGoogleRoadmapStaticMap,
   hasGoogleStaticMapsKeyConfigured,
   staticMapMarkerLabel,
   staticMapBytesToDataUrl,
 } from "@/lib/maps/google-static-map";
+
+async function roadmapPng(): Promise<Uint8Array> {
+  const buf = await sharp({
+    create: { width: 1280, height: 840, channels: 3, background: "#e8eef3" },
+  })
+    .png()
+    .toBuffer();
+  return new Uint8Array(buf);
+}
 
 const PNG_1X1 = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -83,7 +93,7 @@ describe("google static map helpers", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        new Response(PNG_1X1, {
+        new Response(Buffer.from(await roadmapPng()), {
           status: 200,
           headers: { "content-type": "image/png" },
         }),
@@ -101,7 +111,7 @@ describe("google static map helpers", () => {
     }
   });
 
-  it("requests roadmap maptype with subject S and numbered comparable markers", async () => {
+  it("requests roadmap maptype and overlays table marker numbers", async () => {
     vi.stubEnv("GOOGLE_GEOCODING_API_KEY", "test-key-abcdefghij");
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -109,9 +119,10 @@ describe("google static map helpers", () => {
       expect(url).not.toContain("maptype=hybrid");
       expect(url).not.toContain("maptype=satellite");
       expect(url).toContain("scale=2");
-      expect(url).toMatch(/markers=.*label%3AS|markers=.*label:S/);
-      expect(url).toMatch(/label%3A1|label:1/);
-      return new Response(PNG_1X1, {
+      expect(url).toContain("center=");
+      expect(url).toContain("zoom=");
+      expect(url).not.toMatch(/label%3AA|label:A/);
+      return new Response(Buffer.from(await roadmapPng()), {
         status: 200,
         headers: { "content-type": "image/png" },
       });
@@ -126,8 +137,19 @@ describe("google static map helpers", () => {
         longitude: -71.36,
         markerNumber: 1,
       },
+      {
+        id: "c10",
+        kind: "comparable",
+        latitude: 41.84,
+        longitude: -71.35,
+        markerNumber: 10,
+      },
     ]);
     expect(result.ok).toBe(true);
     expect(fetchMock).toHaveBeenCalledOnce();
+    if (result.ok) {
+      expect(result.bytes.length).toBeGreaterThan(100);
+      expect(result.contentType).toBe("image/png");
+    }
   });
 });

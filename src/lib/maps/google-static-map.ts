@@ -6,6 +6,12 @@
  * embedding in PDF/DOCX. See https://developers.google.com/maps/documentation/maps-static/policies
  */
 
+import {
+  fitStaticMapViewport,
+  overlayNumberedMapMarkers,
+  type OverlayMapPoint,
+} from "./overlay-map-markers";
+
 export type StaticMapPoint = {
   id: string;
   kind: "subject" | "comparable";
@@ -53,7 +59,7 @@ function getStaticMapsKey(): string | null {
   return key && key.length > 10 ? key : null;
 }
 
-/** Single-character Static Maps label: 1–9 then A–Z. */
+/** Single-character Static Maps label: 1–9 then A–Z. Used only if overlay fails. */
 export function staticMapMarkerLabel(n: number): string {
   if (n >= 1 && n <= 9) return String(n);
   if (n >= 10 && n <= 35) return String.fromCharCode(65 + (n - 10)); // A…
@@ -67,55 +73,27 @@ function isValidCoord(lat: number, lng: number): boolean {
   return true;
 }
 
-/**
- * Fetch a roadmap Static Maps image for verified subject + approved comparable coords.
- */
-export async function fetchGoogleRoadmapStaticMap(
-  points: StaticMapPoint[],
-  opts?: {
-    width?: number;
-    height?: number;
-    scale?: 1 | 2;
-    signal?: AbortSignal;
-  },
-): Promise<GoogleStaticMapResult> {
-  const key = getStaticMapsKey();
-  if (!key) {
+function toOverlayPoints(valid: StaticMapPoint[]): OverlayMapPoint[] {
+  let compOrdinal = 0;
+  return valid.map((p) => {
+    if (p.kind === "comparable") {
+      compOrdinal += 1;
+      return {
+        latitude: p.latitude,
+        longitude: p.longitude,
+        kind: p.kind,
+        markerNumber: p.markerNumber ?? compOrdinal,
+      };
+    }
     return {
-      ok: false,
-      code: "no_key",
-      reason:
-        "Road map unavailable — Maps Static API key is not configured on the server.",
+      latitude: p.latitude,
+      longitude: p.longitude,
+      kind: p.kind,
     };
-  }
+  });
+}
 
-  const valid = points.filter((p) => isValidCoord(p.latitude, p.longitude));
-  if (!valid.length) {
-    return {
-      ok: false,
-      code: "no_points",
-      reason:
-        "Road map unavailable — no verified coordinates for the subject or approved comparables.",
-    };
-  }
-
-  const width = opts?.width ?? DEFAULT_WIDTH;
-  const height = opts?.height ?? DEFAULT_HEIGHT;
-  const scale = opts?.scale ?? DEFAULT_SCALE;
-
-  const url = new URL("https://maps.googleapis.com/maps/api/staticmap");
-  url.searchParams.set("size", `${width}x${height}`);
-  url.searchParams.set("scale", String(scale));
-  url.searchParams.set("maptype", "roadmap");
-  url.searchParams.set("format", "png");
-  url.searchParams.append("style", "feature:poi|visibility:off");
-  // Auto-fit all markers (do not invent a zoom that cuts points off).
-  url.searchParams.append(
-    "visible",
-    valid.map((p) => `${p.latitude},${p.longitude}`).join("|"),
-  );
-
-  // Subject — gold marker with S (labels require mid size)
+function appendGoogleFallbackMarkers(url: URL, valid: StaticMapPoint[]) {
   const subject = valid.find((p) => p.kind === "subject");
   if (subject) {
     url.searchParams.append(
@@ -123,8 +101,6 @@ export async function fetchGoogleRoadmapStaticMap(
       `color:0xC4A35A|size:mid|label:S|${subject.latitude},${subject.longitude}`,
     );
   }
-
-  // Numbered approved comparables — high-contrast navy
   let compOrdinal = 0;
   for (const p of valid) {
     if (p.kind !== "comparable") continue;
@@ -136,15 +112,20 @@ export async function fetchGoogleRoadmapStaticMap(
       : `color:0x15224B|size:mid|${p.latitude},${p.longitude}`;
     url.searchParams.append("markers", marker);
   }
+}
 
-  url.searchParams.set("key", key);
-
+async function fetchStaticMapBytes(
+  url: URL,
+  signal?: AbortSignal,
+): Promise<
+  | { ok: true; bytes: Uint8Array; contentType: "image/png" | "image/jpeg" }
+  | Extract<GoogleStaticMapResult, { ok: false }>
+> {
   let res: Response;
   try {
     res = await fetch(url.toString(), {
       method: "GET",
-      signal: opts?.signal,
-      // Never cache map tiles with keys in logs — callers handle bytes.
+      signal,
       cache: "no-store",
     });
   } catch (err) {
@@ -193,18 +174,112 @@ export async function fetchGoogleRoadmapStaticMap(
     };
   }
 
-  if (!isPng && !isJpeg) {
-    return {
-      ok: false,
-      code: "invalid_image",
-      reason: "Road map unavailable — Maps Static API returned an invalid image.",
-    };
-  }
-
   return {
     ok: true,
     bytes: buf,
     contentType: isJpeg ? "image/jpeg" : "image/png",
+  };
+}
+
+function baseStaticMapUrl(opts: {
+  key: string;
+  width: number;
+  height: number;
+  scale: 1 | 2;
+}): URL {
+  const url = new URL("https://maps.googleapis.com/maps/api/staticmap");
+  url.searchParams.set("size", `${opts.width}x${opts.height}`);
+  url.searchParams.set("scale", String(opts.scale));
+  url.searchParams.set("maptype", "roadmap");
+  url.searchParams.set("format", "png");
+  url.searchParams.append("style", "feature:poi|visibility:off");
+  url.searchParams.set("key", opts.key);
+  return url;
+}
+
+/**
+ * Fetch a roadmap Static Maps image for verified subject + approved comparable coords.
+ */
+export async function fetchGoogleRoadmapStaticMap(
+  points: StaticMapPoint[],
+  opts?: {
+    width?: number;
+    height?: number;
+    scale?: 1 | 2;
+    signal?: AbortSignal;
+  },
+): Promise<GoogleStaticMapResult> {
+  const key = getStaticMapsKey();
+  if (!key) {
+    return {
+      ok: false,
+      code: "no_key",
+      reason:
+        "Road map unavailable — Maps Static API key is not configured on the server.",
+    };
+  }
+
+  const valid = points.filter((p) => isValidCoord(p.latitude, p.longitude));
+  if (!valid.length) {
+    return {
+      ok: false,
+      code: "no_points",
+      reason:
+        "Road map unavailable — no verified coordinates for the subject or approved comparables.",
+    };
+  }
+
+  const width = opts?.width ?? DEFAULT_WIDTH;
+  const height = opts?.height ?? DEFAULT_HEIGHT;
+  const scale = opts?.scale ?? DEFAULT_SCALE;
+  const overlayPoints = toOverlayPoints(valid);
+  const viewport = fitStaticMapViewport(overlayPoints, { width, height, scale });
+
+  const overlayUrl = baseStaticMapUrl({ key, width, height, scale });
+  overlayUrl.searchParams.set(
+    "center",
+    `${viewport.centerLat.toFixed(6)},${viewport.centerLng.toFixed(6)}`,
+  );
+  overlayUrl.searchParams.set("zoom", String(viewport.zoom));
+
+  const overlayFetch = await fetchStaticMapBytes(overlayUrl, opts?.signal);
+  if (overlayFetch.ok) {
+    try {
+      const numbered = await overlayNumberedMapMarkers(
+        overlayFetch.bytes,
+        overlayPoints,
+        viewport,
+      );
+      return {
+        ok: true,
+        bytes: numbered,
+        contentType: "image/png",
+        width: width * scale,
+        height: height * scale,
+        maptype: "roadmap",
+        attribution: "Map data © Google",
+        plottedCount: valid.length,
+      };
+    } catch {
+      // Fall through to Google's single-character labels if overlay fails.
+    }
+  } else if (overlayFetch.code !== "http_error" && overlayFetch.code !== "invalid_image") {
+    return overlayFetch;
+  }
+
+  const fallbackUrl = baseStaticMapUrl({ key, width, height, scale });
+  fallbackUrl.searchParams.append(
+    "visible",
+    valid.map((p) => `${p.latitude},${p.longitude}`).join("|"),
+  );
+  appendGoogleFallbackMarkers(fallbackUrl, valid);
+  const fallback = await fetchStaticMapBytes(fallbackUrl, opts?.signal);
+  if (!fallback.ok) return fallback;
+
+  return {
+    ok: true,
+    bytes: fallback.bytes,
+    contentType: fallback.contentType,
     width: width * scale,
     height: height * scale,
     maptype: "roadmap",
