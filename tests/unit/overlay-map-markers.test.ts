@@ -39,12 +39,12 @@ describe("roadmap marker overlay", () => {
   it("draws table numbers instead of Static Maps letter labels", () => {
     const viewport = fitStaticMapViewport(points, { width: 640, height: 420, scale: 2 });
     const svg = buildMarkerOverlaySvg(points, viewport);
-    expect(svg).toContain(">S<");
-    expect(svg).toContain(">1<");
-    expect(svg).toContain(">10<");
-    expect(svg).toContain(">25<");
-    expect(svg).not.toContain(">A<");
-    expect(svg).not.toContain(">P<");
+    expect(svg).toContain('data-label="S"');
+    expect(svg).toContain('data-label="1"');
+    expect(svg).toContain('data-label="10"');
+    expect(svg).toContain('data-label="25"');
+    expect(svg).not.toContain('data-label="A"');
+    expect(svg).not.toContain("<text");
   });
 
   it("composites numbered markers onto a PNG raster", async () => {

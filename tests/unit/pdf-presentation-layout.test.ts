@@ -232,7 +232,7 @@ describe("PDF presentation helpers", () => {
 
 describe("PDF section order and tours (jsPDF)", () => {
   it("bumps layout version for presentation fixes", () => {
-    expect(PDF_LAYOUT_VERSION).toBe("855-gold-v14-numbered-roadmap");
+    expect(PDF_LAYOUT_VERSION).toBe("855-gold-v15-vector-markers");
   });
 
   it("keeps recommendation on page 2 and comps summary on page 3+", async () => {
