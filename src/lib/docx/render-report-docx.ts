@@ -27,6 +27,12 @@ import {
   toursPresentation,
 } from "@/lib/pdf/presentation";
 import { narrativeSectionBlocks } from "@/lib/reports/narrative-document";
+import {
+  COMPARABLE_TIER_HEADINGS,
+  COMPARABLE_TIER_ORDER,
+  groupComparablesByTier,
+  sortComparablesByTier,
+} from "@/lib/reports/comparable-tiers";
 import type {
   AssembledComparable,
   AssembledWeek,
@@ -102,6 +108,8 @@ function heading(text: string, level: (typeof HeadingLevel)[keyof typeof Heading
   const size = level === HeadingLevel.HEADING_1 ? 32 : 26;
   return new Paragraph({
     heading: level,
+    keepNext: true,
+    keepLines: true,
     border:
       level === HeadingLevel.HEADING_1
         ? { bottom: { style: BorderStyle.SINGLE, size: 12, color: GOLD, space: 1 } }
@@ -315,7 +323,7 @@ function resolveMapRaster(opts: RenderCanonicalReportDocxOptions): string | null
 }
 
 function resolveMapSvg(opts: RenderCanonicalReportDocxOptions): string | null {
-  // Prefer hybrid satellite raster; SVG schematic is not used as a satellite substitute.
+  // Prefer roadmap raster; SVG schematic is not used as a map-image substitute.
   if (resolveMapRaster(opts)) return null;
   const raw = opts.mapSvg === undefined ? opts.payload.comparableMap?.svg : opts.mapSvg;
   const svg = (raw ?? "").trim();
@@ -376,11 +384,13 @@ function compCard(
   comp: AssembledComparable,
   urls: Record<string, string>,
   includePhotos: boolean,
+  markerNumber?: number,
 ): Block[] {
   const zip = comp.postalCode ? ` ${comp.postalCode}` : "";
   const distance = comp.distanceMiles != null ? `${comp.distanceMiles} mi` : "—";
+  const title = markerNumber != null ? `${markerNumber}. ${comp.name}` : comp.name;
   const blocks: Block[] = [
-    para(comp.name, { bold: true, size: 24, color: NAVY, after: 40 }),
+    para(title, { bold: true, size: 24, color: NAVY, after: 40 }),
     para(
       `${labelMatch(comp.matchTier)} · ${comp.addressLine1}, ${comp.city}, ${comp.state}${zip} · ${distance} · ${sourceLine(comp)} · ${comp.isActive ? "Active" : "Inactive"}`,
       { color: MUTED, size: 18 },
@@ -690,19 +700,20 @@ function buildChildren(
   }
 
   blocks.push(heading("Comparable summary"));
-  const compWidths = [2100, 1300, 800, 1100, 1500, 1000, 780, 900, 600];
-  const included = payload.comparables.approvedIncluded;
+  const compWidths = [500, 1900, 1200, 750, 1050, 1450, 950, 730, 850, 700];
+  const included = sortComparablesByTier(payload.comparables.approvedIncluded);
   blocks.push(
     table(
       [
         headerRow(
-          ["Property", "Source", "Built", "Sq ft", "Rent", "$ / sq ft", "DOM", "Distance", "Status"],
+          ["#", "Property", "Source", "Built", "Sq ft", "Rent", "$ / sq ft", "DOM", "Distance", "Status"],
           compWidths,
         ),
         ...(included.length
           ? included.map((comp, index) =>
               textRow(
                 [
+                  String(index + 1),
                   comp.name,
                   sourceLine(comp),
                   num(comp.yearBuilt),
@@ -717,7 +728,7 @@ function buildChildren(
                 index % 2 === 0 ? BEIGE : WHITE,
               ),
             )
-          : [textRow(["No approved comparables in the pricing set", "—", "—", "—", "—", "—", "—", "—", "—"], compWidths)]),
+          : [textRow(["—", "No approved comparables in the pricing set", "—", "—", "—", "—", "—", "—", "—", "—"], compWidths)]),
       ],
       compWidths,
     ),
@@ -728,18 +739,14 @@ function buildChildren(
     blocks.push(...payload.comparables.methodology.map((step) => bullet(step)));
   }
 
-  const byTier = {
-    strongest: included.filter((comp) => comp.matchTier === "strongest"),
-    moderate: included.filter((comp) => comp.matchTier === "moderate"),
-    context: included.filter(
-      (comp) => comp.matchTier !== "strongest" && comp.matchTier !== "moderate",
-    ),
-  };
-  const tiers: Array<[string, AssembledComparable[]]> = [
-    ["Strongest matches", byTier.strongest],
-    ["Moderate matches", byTier.moderate],
-    ["Context only", byTier.context],
-  ];
+  const grouped = groupComparablesByTier(included);
+  const markerById = new Map(
+    included.map((comp, index) => [comp.comparablePropertyId, index + 1] as const),
+  );
+  const tiers: Array<[string, AssembledComparable[]]> = COMPARABLE_TIER_ORDER.map((tier) => [
+    COMPARABLE_TIER_HEADINGS[tier],
+    grouped[tier],
+  ]);
   let openedComparableHeading = false;
   for (const [title, comps] of tiers) {
     if (!comps.length) continue;
@@ -749,7 +756,15 @@ function buildChildren(
     }
     blocks.push(heading(title, HeadingLevel.HEADING_2));
     for (const comp of comps) {
-      blocks.push(...compCard(payload, comp, urls, flags.includePhotos));
+      blocks.push(
+        ...compCard(
+          payload,
+          comp,
+          urls,
+          flags.includePhotos,
+          markerById.get(comp.comparablePropertyId),
+        ),
+      );
     }
   }
 
@@ -760,9 +775,9 @@ function buildChildren(
     if (drawnRaster) {
       blocks.push(drawnRaster);
       blocks.push(
-        para("S — Subject property · Numbered markers — approved comparables", {
-          size: 16,
-          color: MUTED,
+        para("S — Subject property · Numbered markers — approved comparables (matches table)", {
+          size: 18,
+          color: INK,
           after: 40,
         }),
       );
@@ -781,7 +796,7 @@ function buildChildren(
         blocks.push(
           para(
             opts.payload.comparableMap?.unavailableReason ??
-              "Satellite map unavailable — hybrid imagery could not be loaded for this report.",
+              "Road map unavailable — map imagery could not be loaded for this report.",
             { italics: true, color: MUTED },
           ),
         );

@@ -14,6 +14,7 @@ export type MapPointInput = {
   addressLabel?: string | null;
   /** Stable 1-based comparable number aligned with the comps table. */
   markerNumber?: number | null;
+  unmappedReason?: string | null;
 };
 
 export type StaticCompMapResult = {
@@ -154,7 +155,7 @@ export function buildStaticComparableMap(
         id: p.id,
         label: p.label,
         kind: p.kind,
-        reason: "Address or coordinates incomplete — not plotted",
+        reason: p.unmappedReason?.trim() || "Address or coordinates incomplete — not plotted",
       });
       continue;
     }

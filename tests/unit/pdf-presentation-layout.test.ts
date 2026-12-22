@@ -232,7 +232,7 @@ describe("PDF presentation helpers", () => {
 
 describe("PDF section order and tours (jsPDF)", () => {
   it("bumps layout version for presentation fixes", () => {
-    expect(PDF_LAYOUT_VERSION).toBe("855-gold-v12-hybrid-density");
+    expect(PDF_LAYOUT_VERSION).toBe("855-gold-v13-roadmap-tiers");
   });
 
   it("keeps recommendation on page 2 and comps summary on page 3+", async () => {
@@ -279,7 +279,7 @@ describe("PDF section order and tours (jsPDF)", () => {
     expect(html).toContain("weekly-block");
   });
 
-  it("shows satellite unavailable instead of empty map when raster missing", () => {
+  it("shows road map unavailable instead of empty map when raster missing", () => {
     const payload = basePayload();
     payload.comparableMap = {
       svg: "<svg></svg>",
@@ -287,7 +287,7 @@ describe("PDF section order and tours (jsPDF)", () => {
       height: 400,
       unmapped: [],
       rasterDataUrl: null,
-      unavailableReason: "Satellite map unavailable — Maps Static API is not enabled on the Google Cloud project.",
+      unavailableReason: "Road map unavailable — Maps Static API is not enabled on the Google Cloud project.",
     };
     const html = buildReportHtml({ payload, mode: "final", photoDataUrls: {} });
     expect(html).toContain('class="map-panel map-unavailable');
@@ -295,7 +295,7 @@ describe("PDF section order and tours (jsPDF)", () => {
     expect(html).not.toContain('class="map-raster"');
   });
 
-  it("embeds hybrid raster map with legend and attribution when present", () => {
+  it("embeds roadmap raster map with legend and attribution when present", () => {
     const payload = basePayload();
     payload.comparableMap = {
       svg: "<svg></svg>",
@@ -310,6 +310,7 @@ describe("PDF section order and tours (jsPDF)", () => {
     expect(html).toContain('class="map-raster"');
     expect(html).toMatch(/Subject property/);
     expect(html).toMatch(/Approved comparables/);
+    expect(html).toMatch(/Road map of subject and approved comparables/);
     expect(html).toMatch(/Map data © Google/);
     expect(html).not.toContain('class="map-panel map-unavailable');
   });

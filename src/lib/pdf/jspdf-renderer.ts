@@ -13,6 +13,12 @@ import {
   comparableAmenityPresentation,
   toursPresentation,
 } from "./presentation";
+import {
+  COMPARABLE_TIER_HEADINGS,
+  COMPARABLE_TIER_ORDER,
+  groupComparablesByTier,
+  sortComparablesByTier,
+} from "@/lib/reports/comparable-tiers";
 
 type DocWithTable = jsPDF & { lastAutoTable?: { finalY: number } };
 
@@ -190,17 +196,25 @@ function rentCell(c: {
   return money(c.monthlyRent);
 }
 
-function drawSectionTitle(doc: jsPDF, title: string, y: number): number {
+function drawSectionTitle(
+  doc: jsPDF,
+  title: string,
+  y: number,
+  minFollowing = 40,
+): number {
   const pageWidth = doc.internal.pageSize.getWidth();
   doc.setFont("helvetica", "bold");
   doc.setFontSize(13);
   doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-  doc.text(title, MARGIN, y);
-  const underlineY = y + 5;
+  const titleLines = doc.splitTextToSize(title, pageWidth - MARGIN * 2);
+  // Keep the heading with the first block of following content.
+  y = ensureSpace(doc as DocWithTable, y, titleLines.length * 15 + 8 + minFollowing);
+  doc.text(titleLines, MARGIN, y);
   doc.setDrawColor(RULE.r, RULE.g, RULE.b);
   doc.setLineWidth(0.8);
-  doc.line(MARGIN, underlineY, pageWidth - MARGIN, underlineY);
-  return y + 18;
+  const lastLineY = y + (titleLines.length - 1) * 15;
+  doc.line(MARGIN, lastLineY + 5, pageWidth - MARGIN, lastLineY + 5);
+  return lastLineY + 18;
 }
 
 function matchTierColor(tier: string | null | undefined): { r: number; g: number; b: number } {
@@ -719,6 +733,7 @@ export function renderReportPdfWithJsPdf(opts: {
     showHead: "everyPage",
     head: [
       [
+        "#",
         "Property",
         "Source",
         "Built",
@@ -731,8 +746,9 @@ export function renderReportPdfWithJsPdf(opts: {
       ],
     ],
     body:
-      payload.comparables.approvedIncluded.length > 0
-        ? payload.comparables.approvedIncluded.map((c) => [
+      sortComparablesByTier(payload.comparables.approvedIncluded).length > 0
+        ? sortComparablesByTier(payload.comparables.approvedIncluded).map((c, index) => [
+            String(index + 1),
             c.name,
             sourceLine(c),
             num(c.yearBuilt),
@@ -745,6 +761,7 @@ export function renderReportPdfWithJsPdf(opts: {
           ])
         : [
             [
+              "—",
               "No approved comparables in the pricing set",
               "—",
               "—",
@@ -807,30 +824,37 @@ export function renderReportPdfWithJsPdf(opts: {
   }
   y += 8;
 
-  // Comp cards by tier
-  const byTier = {
-    strongest: payload.comparables.approvedIncluded.filter((c) => c.matchTier === "strongest"),
-    moderate: payload.comparables.approvedIncluded.filter((c) => c.matchTier === "moderate"),
-    context: payload.comparables.approvedIncluded.filter((c) => c.matchTier === "context"),
-    other: payload.comparables.approvedIncluded.filter(
-      (c) => !c.matchTier || !["strongest", "moderate", "context"].includes(c.matchTier),
-    ),
-  };
+  // Comp cards by tier — Strongest, then Moderate, then Context. Empty tiers omitted.
+  const orderedComps = sortComparablesByTier(payload.comparables.approvedIncluded);
+  const markerById = new Map(
+    orderedComps.map((comp, index) => [comp.comparablePropertyId, index + 1] as const),
+  );
+  const grouped = groupComparablesByTier(orderedComps);
+  let openedComparableHeading = false;
 
   const renderTier = (
     title: string,
     comps: typeof payload.comparables.approvedIncluded,
   ) => {
     if (!comps.length) return;
-    y = ensureSpace(doc, y, 36);
-    y = drawSectionTitle(doc, title === "Strongest matches" ? "Comparable properties" : title, y);
-    if (title === "Strongest matches") {
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-      doc.text("Strongest matches", MARGIN, y);
-      y += 14;
+    const firstCard = comps[0]!;
+    const minCard = Math.min(
+      estimateCompCardHeight(doc, firstCard, payload, contentW, photoDataUrls),
+      96,
+    );
+    // Keep heading with the first card so a tier title is never stranded at page end.
+    y = ensureSpace(doc, y, 58 + minCard);
+    if (!openedComparableHeading) {
+      y = drawSectionTitle(doc, "Comparable properties", y, minCard + 24);
+      openedComparableHeading = true;
     }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+    const headingLines = doc.splitTextToSize(title, contentW);
+    y = ensureSpace(doc, y, headingLines.length * 13 + minCard);
+    doc.text(headingLines, MARGIN, y);
+    y += headingLines.length * 13 + 4;
 
     for (const c of comps) {
       // Prefer keeping the whole card together; if taller than a page, fall back
@@ -842,7 +866,10 @@ export function renderReportPdfWithJsPdf(opts: {
       doc.setFont("helvetica", "bold");
       doc.setFontSize(11);
       doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-      const nameLines = doc.splitTextToSize(c.name, contentW - 110);
+      const nameLines = doc.splitTextToSize(
+        `${markerById.get(c.comparablePropertyId) ?? ""}. ${c.name}`,
+        contentW - 110,
+      );
       doc.text(nameLines, MARGIN, y);
       doc.setFontSize(8);
       const tierColor = matchTierColor(c.matchTier);
@@ -976,9 +1003,9 @@ export function renderReportPdfWithJsPdf(opts: {
     }
   };
 
-  renderTier("Strongest matches", byTier.strongest);
-  renderTier("Moderate matches", byTier.moderate);
-  renderTier("Context only", [...byTier.context, ...byTier.other]);
+  for (const tier of COMPARABLE_TIER_ORDER) {
+    renderTier(COMPARABLE_TIER_HEADINGS[tier], grouped[tier]);
+  }
 
   y = drawComparableMapSection(doc, payload, y, {
     margin: MARGIN,
@@ -988,6 +1015,7 @@ export function renderReportPdfWithJsPdf(opts: {
 
   // Excluded
   y = ensureSpace(doc, y, 60);
+  y = ensureSpace(doc, y, 48);
   y = drawSectionTitle(doc, "Reviewed and excluded", y);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);

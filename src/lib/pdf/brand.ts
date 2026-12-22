@@ -2,7 +2,7 @@
  * Bump when the printable layout changes so approved snapshots are re-locked
  * and final PDFs are not silently replayed from an older renderer.
  */
-export const PDF_LAYOUT_VERSION = "855-gold-v12-hybrid-density";
+export const PDF_LAYOUT_VERSION = "855-gold-v13-roadmap-tiers";
 
 /**
  * Exact tokens from the 855 Providence gold HTML/PDF

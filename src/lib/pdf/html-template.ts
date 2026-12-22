@@ -9,6 +9,12 @@ import {
   comparableAmenityPresentation,
   toursPresentation,
 } from "./presentation";
+import {
+  COMPARABLE_TIER_HEADINGS,
+  COMPARABLE_TIER_ORDER,
+  groupComparablesByTier,
+  sortComparablesByTier,
+} from "@/lib/reports/comparable-tiers";
 
 type CropMeta = {
   aspect: "3:2";
@@ -206,10 +212,15 @@ export function buildReportHtml(opts: {
     })
     .join("");
 
-  const compsTable = payload.comparables.approvedIncluded
-    .map((c) => {
+  const orderedComps = sortComparablesByTier(payload.comparables.approvedIncluded);
+  const markerById = new Map(
+    orderedComps.map((comp, index) => [comp.comparablePropertyId, index + 1] as const),
+  );
+  const compsTable = orderedComps
+    .map((c, index) => {
       const status = c.isActive ? "Active" : "Inactive";
       return `<tr>
+        <td class="num">${index + 1}</td>
         <td>
           <div class="t-name">${escapeHtml(c.name)}</div>
           <div class="t-addr">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)}${
@@ -257,7 +268,7 @@ export function buildReportHtml(opts: {
     return `<article class="comp avoid-break">
       <div class="comp-head">
         <div>
-          <h3>${escapeHtml(c.name)}</h3>
+          <h3>${markerById.get(c.comparablePropertyId) ?? ""}. ${escapeHtml(c.name)}</h3>
           <p class="addr">${escapeHtml(c.addressLine1)}, ${escapeHtml(c.city)}, ${escapeHtml(c.state)}${escapeHtml(zip)}${
             c.distanceMiles != null ? ` · ${c.distanceMiles} mi` : ""
           } · ${escapeHtml(sourceLine(c))} · ${escapeHtml(status)}</p>
@@ -285,11 +296,15 @@ export function buildReportHtml(opts: {
     </article>`;
   };
 
-  const strongest = payload.comparables.approvedIncluded.filter((c) => c.matchTier === "strongest");
-  const moderate = payload.comparables.approvedIncluded.filter((c) => c.matchTier === "moderate");
-  const context = payload.comparables.approvedIncluded.filter(
-    (c) => c.matchTier === "context" || !c.matchTier,
-  );
+  const grouped = groupComparablesByTier(orderedComps);
+  const tierSections = COMPARABLE_TIER_ORDER.map((tier) => {
+    const comps = grouped[tier];
+    if (!comps.length) return "";
+    const [first, ...rest] = comps;
+    return `<div class="keep-with-next"><h3>${escapeHtml(COMPARABLE_TIER_HEADINGS[tier])}</h3>${renderCompCard(first!)}</div>${rest
+      .map(renderCompCard)
+      .join("")}`;
+  }).join("");
 
   const excluded = [
     ...payload.comparables.approvedExcludedFromStats.map(
@@ -315,8 +330,10 @@ export function buildReportHtml(opts: {
   const tours = toursPresentation(latest?.agent ?? null);
   const weeklyMetricsBlock = latest
     ? `<section class="weekly-block">
+        <div class="keep-with-next">
         <h2>Weekly listing update — ${escapeHtml(latest.weekStart)} – ${escapeHtml(latest.weekEnd)}</h2>
         <p class="note">${escapeHtml(payload.weekly.scopeNote)}</p>
+        </div>
         ${latest.agent.weeklyComments ? `<p>${escapeHtml(latest.agent.weeklyComments)}</p>` : ""}
         <div class="two weekly-metrics">
           <div>
@@ -350,18 +367,24 @@ export function buildReportHtml(opts: {
           </div>
         </div>
       </section>`
-    : `<section><h2>Weekly listing update</h2><p>No weekly marketing data for this reporting period (${escapeHtml(payload.report.periodStart)} – ${escapeHtml(payload.report.periodEnd)}). Figures from other weeks are not shown as current-week performance.</p></section>`;
+    : `<section class="keep-with-next"><h2>Weekly listing update</h2><p>No weekly marketing data for this reporting period (${escapeHtml(payload.report.periodStart)} – ${escapeHtml(payload.report.periodEnd)}). Figures from other weeks are not shown as current-week performance.</p></section>`;
   const toursBlock = `<section class="tours-block">
+        <div class="keep-with-next">
         <h2>Tours and prospect feedback</h2>
         <dl class="stats" style="grid-template-columns:repeat(3,1fr)">
           <div><dt>Tours requested</dt><dd>${escapeHtml(tours.toursRequested)}</dd></div>
           <div><dt>Tours completed</dt><dd>${escapeHtml(tours.toursCompleted)}</dd></div>
           <div><dt>Applications received</dt><dd>${escapeHtml(tours.applicationsReceived)}</dd></div>
         </dl>
+        </div>
+        <div class="keep-with-next">
         <h3>What prospects told us</h3>
         <p class="narr">${escapeHtml(tours.prospectFeedback)}</p>
+        </div>
+        <div class="keep-with-next">
         <h3>What we are doing this week</h3>
         <p class="narr">${escapeHtml(tours.actionsThisWeek)}</p>
+        </div>
       </section>`;
   const weeklyBlock = `${weeklyMetricsBlock}${toursBlock}`;
 
@@ -509,10 +532,12 @@ export function buildReportHtml(opts: {
   h2 {
     font-size: 12.5pt; font-weight: 700; color: var(--navy);
     margin: 14px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line);
-    page-break-after: avoid; break-after: avoid;
+    page-break-after: avoid; break-after: avoid-page;
   }
-  h3 { font-size: 10.5pt; margin: 10px 0 5px; font-weight: 700; color: var(--ink); page-break-after: avoid; }
-  h4 { font-size: 9.5pt; margin: 0 0 3px; color: var(--navy); }
+  h3 { font-size: 10.5pt; margin: 10px 0 5px; font-weight: 700; color: var(--ink); page-break-after: avoid; break-after: avoid-page; }
+  .keep-with-next { break-inside: avoid; page-break-inside: avoid; }
+  h2 + *, h3 + *, h4 + * { break-before: avoid-page; page-break-before: avoid; }
+  h4 { font-size: 9.5pt; margin: 0 0 3px; color: var(--navy); page-break-after: avoid; break-after: avoid-page; }
   p { margin: 0 0 6px; }
   ul { margin: 0; padding-left: 16px; }
   li { margin: 1px 0; }
@@ -586,11 +611,11 @@ export function buildReportHtml(opts: {
   .weekly-metrics { break-inside: avoid; page-break-inside: avoid; }
   .weekly-block table { page-break-inside: avoid; break-inside: avoid; }
   .map-panel { margin: 0.25rem 0 0.5rem; }
-  .map-raster { width: 100%; max-height: 360px; object-fit: contain; object-position: center; background: #0b1220; border: 1px solid #DDE0E5; border-radius: 4px; display: block; }
-  .map-legend { font-size: 0.78rem; color: #1B1D22; margin: 0.35rem 0 0.15rem; }
+  .map-raster { width: 100%; max-height: 380px; object-fit: contain; object-position: center; background: #F2F4F7; border: 1px solid #DDE0E5; border-radius: 4px; display: block; }
+  .map-legend { font-size: 0.86rem; color: #1B1D22; margin: 0.4rem 0 0.2rem; font-weight: 600; }
   .map-legend-s, .map-legend-n {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 1.1rem; height: 1.1rem; border-radius: 999px; font-size: 0.65rem; font-weight: 700;
+    width: 1.25rem; height: 1.25rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700;
   }
   .map-legend-s { background: #C4A35A; color: #15224B; border: 1px solid #15224B; }
   .map-legend-n { background: #15224B; color: #fff; }
@@ -679,6 +704,7 @@ ${draftBanner}
     </div>
   </div>
 
+  <div class="keep-with-next">
   <h2>Unit currently available</h2>
   <table>
     <thead>
@@ -689,12 +715,15 @@ ${draftBanner}
     </thead>
     <tbody>${unitsRows || "<tr><td colspan=7>No available units</td></tr>"}</tbody>
   </table>
+  </div>
 
   <div style="page-break-before: always;"></div>
+  <div class="keep-with-next">
   <h2>Our recommendation</h2>
   <div class="rec avoid-break">
     <p class="big">${money(payload.pricing.recommendedRentLow)} – ${money(payload.pricing.recommendedRentHigh)} / month</p>
     <p>${escapeHtml(holdLine)}</p>
+  </div>
   </div>
   <div class="narrative-wrap">${narrativeSectionsHtml}</div>
   ${scaleHtml}
@@ -706,55 +735,58 @@ ${draftBanner}
   </div>
 
   <div style="page-break-before: always;"></div>
+  <div class="keep-with-next">
   <h2>The comparables side by side</h2>
   <table>
     <thead>
       <tr>
-        <th>Property</th><th>Source</th><th class="num">Built</th>
+        <th>#</th><th>Property</th><th>Source</th><th class="num">Built</th>
         <th class="num">Sq ft</th><th class="num">Rent</th><th class="num">$/sf</th>
         <th class="num">DOM</th><th class="num">Distance</th><th>Status</th>
       </tr>
     </thead>
-    <tbody>${compsTable || "<tr><td colspan=9>No eligible approved comps</td></tr>"}</tbody>
+    <tbody>${compsTable || "<tr><td colspan=10>No eligible approved comps</td></tr>"}</tbody>
   </table>
+  </div>
   ${marketContext}
   <p class="note">Source-set averages among approved comps: Rentometer ${money(stats.rentometerSetAverage)}; MLS ${money(stats.mlsSetAverage)}; HelloData ${money(stats.hellodataSetAverage)}. These are labeled separately from the curated blended average.</p>
+  <div class="keep-with-next">
   <h3>How we chose comparables</h3>
   <ul>${payload.comparables.methodology.map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>
+  </div>
 
   <h2>Comparable properties</h2>
-  ${strongest.length ? `<h3>Strongest matches</h3>${strongest.map(renderCompCard).join("")}` : ""}
-  ${moderate.length ? `<h3>Moderate matches</h3>${moderate.map(renderCompCard).join("")}` : ""}
-  ${context.length ? `<h3>Context only</h3>${context.map(renderCompCard).join("")}` : ""}
+  ${tierSections}
   ${!payload.comparables.approvedIncluded.length ? "<p>No approved comparable cards.</p>" : ""}
 
+  <div class="keep-with-next">
   <h2>Comparable property map</h2>
   ${
     payload.comparableMap?.rasterDataUrl
-      ? `<div class="map-panel avoid-break">
-          <img class="map-raster" src="${escapeHtml(payload.comparableMap.rasterDataUrl)}" alt="Hybrid satellite map of subject and approved comparables" />
-          <p class="map-legend"><span class="map-legend-s">S</span> Subject property &nbsp;&nbsp; <span class="map-legend-n">1</span> Approved comparables (numbered)</p>
+      ? `<div class="map-panel">
+          <img class="map-raster" src="${escapeHtml(payload.comparableMap.rasterDataUrl)}" alt="Road map of subject and approved comparables" />
+          <p class="map-legend"><span class="map-legend-s">S</span> Subject property &nbsp;&nbsp; <span class="map-legend-n">1</span> Approved comparables (numbered to match the table)</p>
           <p class="map-attr">${escapeHtml(payload.comparableMap.attribution ?? "Map data © Google")}</p>
-          ${
-            payload.comparableMap.unmapped.filter((u) => u.kind === "comparable").length
-              ? `<ul class="map-unmapped">${payload.comparableMap.unmapped
-                  .filter((u) => u.kind === "comparable")
-                  .map(
-                    (u) =>
-                      `<li>${escapeHtml(u.label)}: ${escapeHtml(u.reason)}</li>`,
-                  )
-                  .join("")}</ul>`
-              : ""
-          }
         </div>`
-      : `<div class="map-panel map-unavailable avoid-break"><p class="note">${escapeHtml(
+      : `<div class="map-panel map-unavailable"><p class="note">${escapeHtml(
           payload.comparableMap?.unavailableReason ??
-            "Satellite map unavailable — hybrid imagery could not be loaded for this report.",
+            "Road map unavailable — map imagery could not be loaded for this report.",
         )}</p></div>`
   }
+  </div>
+  ${
+    payload.comparableMap?.unmapped?.length
+      ? `<p class="note">Properties not placed on the map</p>
+         <ul class="map-unmapped">${payload.comparableMap.unmapped
+           .map((u) => `<li>${escapeHtml(u.label)}: ${escapeHtml(u.reason)}</li>`)
+           .join("")}</ul>`
+      : ""
+  }
 
+  <div class="keep-with-next">
   <h2>Reviewed and excluded</h2>
   <ul>${excluded.join("") || "<li>None listed</li>"}</ul>
+  </div>
 
   ${weeklyBlock}
 

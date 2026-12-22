@@ -161,19 +161,28 @@ export type CanonicalReportPayload = {
    * renderers may rebuild from addresses + geocode when absent.
    */
   comparableMap?: {
-    /** Schematic SVG fallback / legend companion (never presented alone as a satellite map). */
+    /** Schematic SVG fallback / legend companion (never presented alone as a road map). */
     svg: string;
     width: number;
     height: number;
     unmapped: Array<{ id: string; label: string; kind: "subject" | "comparable"; reason: string }>;
     /**
-     * Hybrid satellite raster from Google Maps Static API when available.
+     * Roadmap raster from Google Maps Static API when available.
      * Prefer this for PDF/DOCX/preview. Data URL (png/jpeg) — server-generated only.
      */
     rasterDataUrl?: string | null;
     rasterContentType?: "image/png" | "image/jpeg" | null;
     attribution?: string | null;
     unavailableReason?: string | null;
+    /** Coordinate lookup provenance recorded at render time. Never fabricates locations. */
+    lookups?: Array<{
+      id: string;
+      label: string;
+      kind: "subject" | "comparable";
+      provenance: "saved" | "geocode_address" | "geocode_name_location" | "places_name_location" | "unresolved";
+      status: "ok" | "uncertain" | "failed";
+      reason: string | null;
+    }>;
   } | null;
   unitType: {
     id: string;

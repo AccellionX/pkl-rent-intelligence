@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import {
-  fetchGoogleHybridStaticMap,
+  fetchGoogleRoadmapStaticMap,
   hasGoogleStaticMapsKeyConfigured,
   staticMapMarkerLabel,
   staticMapBytesToDataUrl,
@@ -37,7 +37,7 @@ describe("google static map helpers", () => {
     vi.stubEnv("GOOGLE_GEOCODING_API_KEY", "");
     vi.stubEnv("GOOGLE_MAPS_API_KEY", "");
     expect(hasGoogleStaticMapsKeyConfigured()).toBe(false);
-    const result = await fetchGoogleHybridStaticMap([
+    const result = await fetchGoogleRoadmapStaticMap([
       { id: "s", kind: "subject", latitude: 41.82, longitude: -71.37 },
     ]);
     expect(result.ok).toBe(false);
@@ -46,7 +46,7 @@ describe("google static map helpers", () => {
 
   it("returns no_points when coordinates are missing/invalid", async () => {
     vi.stubEnv("GOOGLE_GEOCODING_API_KEY", "test-key-abcdefghij");
-    const result = await fetchGoogleHybridStaticMap([
+    const result = await fetchGoogleRoadmapStaticMap([
       { id: "s", kind: "subject", latitude: 0, longitude: 0 },
     ]);
     expect(result.ok).toBe(false);
@@ -64,7 +64,7 @@ describe("google static map helpers", () => {
         }),
       ),
     );
-    const result = await fetchGoogleHybridStaticMap([
+    const result = await fetchGoogleRoadmapStaticMap([
       { id: "s", kind: "subject", latitude: 41.82, longitude: -71.37 },
       {
         id: "c1",
@@ -78,7 +78,7 @@ describe("google static map helpers", () => {
     if (!result.ok) expect(result.code).toBe("api_disabled");
   });
 
-  it("returns hybrid png bytes on success", async () => {
+  it("returns roadmap png bytes on success", async () => {
     vi.stubEnv("GOOGLE_GEOCODING_API_KEY", "test-key-abcdefghij");
     vi.stubGlobal(
       "fetch",
@@ -89,23 +89,25 @@ describe("google static map helpers", () => {
         }),
       ),
     );
-    const result = await fetchGoogleHybridStaticMap([
+    const result = await fetchGoogleRoadmapStaticMap([
       { id: "s", kind: "subject", latitude: 41.82, longitude: -71.37 },
     ]);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.maptype).toBe("hybrid");
+      expect(result.maptype).toBe("roadmap");
       expect(result.attribution).toMatch(/Google/i);
       expect(result.bytes.length).toBeGreaterThan(8);
       expect(result.contentType).toBe("image/png");
     }
   });
 
-  it("requests hybrid maptype with subject S and numbered comparable markers", async () => {
+  it("requests roadmap maptype with subject S and numbered comparable markers", async () => {
     vi.stubEnv("GOOGLE_GEOCODING_API_KEY", "test-key-abcdefghij");
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      expect(url).toContain("maptype=hybrid");
+      expect(url).toContain("maptype=roadmap");
+      expect(url).not.toContain("maptype=hybrid");
+      expect(url).not.toContain("maptype=satellite");
       expect(url).toContain("scale=2");
       expect(url).toMatch(/markers=.*label%3AS|markers=.*label:S/);
       expect(url).toMatch(/label%3A1|label:1/);
@@ -115,7 +117,7 @@ describe("google static map helpers", () => {
       });
     });
     vi.stubGlobal("fetch", fetchMock);
-    const result = await fetchGoogleHybridStaticMap([
+    const result = await fetchGoogleRoadmapStaticMap([
       { id: "s", kind: "subject", latitude: 41.82, longitude: -71.37 },
       {
         id: "c1",

@@ -1,5 +1,5 @@
 /**
- * Google Maps Static API — hybrid satellite + roads for owner-facing reports.
+ * Google Maps Static API — roadmap/street map for owner-facing reports.
  * Server-only. Never fabricates coordinates. Never exposes the API key to the browser.
  *
  * Licensing: Static Maps images include Google attribution/logo; retain them when
@@ -22,7 +22,7 @@ export type GoogleStaticMapResult =
       contentType: "image/png" | "image/jpeg";
       width: number;
       height: number;
-      maptype: "hybrid";
+      maptype: "roadmap";
       attribution: string;
       plottedCount: number;
     }
@@ -41,8 +41,8 @@ export type GoogleStaticMapResult =
     };
 
 const DEFAULT_WIDTH = 640;
-const DEFAULT_HEIGHT = 400;
-const DEFAULT_SCALE = 2; // high-DPI for print (up to 1280×800)
+const DEFAULT_HEIGHT = 420;
+const DEFAULT_SCALE = 2; // high-DPI for print (up to 1280×840)
 
 function getStaticMapsKey(): string | null {
   const key =
@@ -68,9 +68,9 @@ function isValidCoord(lat: number, lng: number): boolean {
 }
 
 /**
- * Fetch a hybrid Static Maps image for verified subject + approved comparable coords.
+ * Fetch a roadmap Static Maps image for verified subject + approved comparable coords.
  */
-export async function fetchGoogleHybridStaticMap(
+export async function fetchGoogleRoadmapStaticMap(
   points: StaticMapPoint[],
   opts?: {
     width?: number;
@@ -85,7 +85,7 @@ export async function fetchGoogleHybridStaticMap(
       ok: false,
       code: "no_key",
       reason:
-        "Satellite map unavailable — Maps Static API key is not configured on the server.",
+        "Road map unavailable — Maps Static API key is not configured on the server.",
     };
   }
 
@@ -95,7 +95,7 @@ export async function fetchGoogleHybridStaticMap(
       ok: false,
       code: "no_points",
       reason:
-        "Satellite map unavailable — no verified coordinates for the subject or approved comparables.",
+        "Road map unavailable — no verified coordinates for the subject or approved comparables.",
     };
   }
 
@@ -106,15 +106,16 @@ export async function fetchGoogleHybridStaticMap(
   const url = new URL("https://maps.googleapis.com/maps/api/staticmap");
   url.searchParams.set("size", `${width}x${height}`);
   url.searchParams.set("scale", String(scale));
-  url.searchParams.set("maptype", "hybrid");
+  url.searchParams.set("maptype", "roadmap");
   url.searchParams.set("format", "png");
+  url.searchParams.append("style", "feature:poi|visibility:off");
   // Auto-fit all markers (do not invent a zoom that cuts points off).
   url.searchParams.append(
     "visible",
     valid.map((p) => `${p.latitude},${p.longitude}`).join("|"),
   );
 
-  // Subject — gold-ish marker with S
+  // Subject — gold marker with S (labels require mid size)
   const subject = valid.find((p) => p.kind === "subject");
   if (subject) {
     url.searchParams.append(
@@ -123,7 +124,7 @@ export async function fetchGoogleHybridStaticMap(
     );
   }
 
-  // Numbered approved comparables (navy)
+  // Numbered approved comparables — high-contrast navy
   let compOrdinal = 0;
   for (const p of valid) {
     if (p.kind !== "comparable") continue;
@@ -131,8 +132,8 @@ export async function fetchGoogleHybridStaticMap(
     const n = p.markerNumber ?? compOrdinal;
     const label = staticMapMarkerLabel(n);
     const marker = label
-      ? `color:0x1B2A4A|size:mid|label:${label}|${p.latitude},${p.longitude}`
-      : `color:0x1B2A4A|size:mid|${p.latitude},${p.longitude}`;
+      ? `color:0x15224B|size:mid|label:${label}|${p.latitude},${p.longitude}`
+      : `color:0x15224B|size:mid|${p.latitude},${p.longitude}`;
     url.searchParams.append("markers", marker);
   }
 
@@ -153,8 +154,8 @@ export async function fetchGoogleHybridStaticMap(
       ok: false,
       code: timedOut ? "timeout" : "http_error",
       reason: timedOut
-        ? "Satellite map unavailable — Maps Static API request timed out."
-        : "Satellite map unavailable — could not reach Maps Static API.",
+        ? "Road map unavailable — Maps Static API request timed out."
+        : "Road map unavailable — could not reach Maps Static API.",
     };
   }
 
@@ -175,20 +176,20 @@ export async function fetchGoogleHybridStaticMap(
         ok: false,
         code: "api_disabled",
         reason:
-          "Satellite map unavailable — Maps Static API is not enabled on the Google Cloud project.",
+          "Road map unavailable — Maps Static API is not enabled on the Google Cloud project.",
       };
     }
     if (lower.includes("quota") || res.status === 429) {
       return {
         ok: false,
         code: "quota",
-        reason: "Satellite map unavailable — Maps Static API quota exceeded.",
+        reason: "Road map unavailable — Maps Static API quota exceeded.",
       };
     }
     return {
       ok: false,
       code: "http_error",
-      reason: `Satellite map unavailable — Maps Static API returned HTTP ${res.status}.`,
+      reason: `Road map unavailable — Maps Static API returned HTTP ${res.status}.`,
     };
   }
 
@@ -196,7 +197,7 @@ export async function fetchGoogleHybridStaticMap(
     return {
       ok: false,
       code: "invalid_image",
-      reason: "Satellite map unavailable — Maps Static API returned an invalid image.",
+      reason: "Road map unavailable — Maps Static API returned an invalid image.",
     };
   }
 
@@ -206,11 +207,14 @@ export async function fetchGoogleHybridStaticMap(
     contentType: isJpeg ? "image/jpeg" : "image/png",
     width: width * scale,
     height: height * scale,
-    maptype: "hybrid",
+    maptype: "roadmap",
     attribution: "Map data © Google",
     plottedCount: valid.length,
   };
 }
+
+/** @deprecated Use fetchGoogleRoadmapStaticMap — kept for existing imports. */
+export const fetchGoogleHybridStaticMap = fetchGoogleRoadmapStaticMap;
 
 export function staticMapBytesToDataUrl(
   bytes: Uint8Array,

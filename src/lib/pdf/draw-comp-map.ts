@@ -5,8 +5,8 @@ import { jsPdfImageFormat } from "@/lib/photos/load-for-pdf";
 
 /**
  * Draw the comparable map section for jsPDF.
- * Prefer Google hybrid satellite raster when present on the payload.
- * Never draws an empty schematic as if satellite imagery succeeded.
+ * Prefer Google roadmap raster when present on the payload.
+ * Never draws an empty schematic as if map imagery succeeded.
  */
 export function drawComparableMapSection(
   doc: jsPDF,
@@ -18,7 +18,7 @@ export function drawComparableMapSection(
   const raster = payload.comparableMap?.rasterDataUrl?.trim() || null;
   const unavailable =
     payload.comparableMap?.unavailableReason?.trim() ||
-    "Satellite map unavailable — verified hybrid imagery could not be loaded.";
+    "Road map unavailable — verified map imagery could not be loaded.";
   // Print-friendly height; unavailable panel stays compact so it can keep with the heading.
   const boxH = raster
     ? Math.min(220, Math.round(boxW * 0.55))
@@ -55,7 +55,7 @@ export function drawComparableMapSection(
 
     y += boxH + 8;
 
-    // Legend under satellite image
+    // Legend under roadmap image
     doc.setFillColor(PDF_BRAND.highlight.r, PDF_BRAND.highlight.g, PDF_BRAND.highlight.b);
     doc.setDrawColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
     doc.setLineWidth(1);
@@ -68,15 +68,15 @@ export function drawComparableMapSection(
     doc.text("S — Subject property", opts.margin + 16, y + 2.5);
 
     doc.setFillColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
-    doc.circle(opts.margin + 130, y, 4, "F");
+    doc.circle(opts.margin + 148, y, 5, "F");
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(6);
-    doc.text("1", opts.margin + 130, y + 1.8, { align: "center" });
+    doc.setFontSize(7);
+    doc.text("1", opts.margin + 148, y + 2.2, { align: "center" });
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(PDF_BRAND.ink.r, PDF_BRAND.ink.g, PDF_BRAND.ink.b);
-    doc.text("Numbered — approved comparables", opts.margin + 138, y + 2.5);
+    doc.text("Numbered — approved comparables (matches table)", opts.margin + 158, y + 2.5);
     y += 12;
 
     const attribution =
@@ -109,7 +109,15 @@ function drawMapFooter(
 ): number {
   let y = startY;
   const unmapped = payload.comparableMap?.unmapped ?? [];
-  for (const u of unmapped.filter((item) => item.kind === "comparable")) {
+  if (unmapped.length) {
+    y = opts.ensureSpace(y, 16);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(PDF_BRAND.navy.r, PDF_BRAND.navy.g, PDF_BRAND.navy.b);
+    doc.text("Properties not placed on the map", opts.margin, y);
+    y += 12;
+  }
+  for (const u of unmapped) {
     y = opts.ensureSpace(y, 12);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
